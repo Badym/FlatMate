@@ -22,7 +22,7 @@ def index() -> str:
 @bp.get("/health")
 def health() -> tuple[Response, int]:
     """Liveness probe: HTTP 200 means the application process can answer requests."""
-    return jsonify({"status": "ok"}), 200
+    return jsonify({"status": "error"}), 500
 
 
 @bp.get("/ready")
