@@ -138,4 +138,22 @@ docker compose --profile test run --rm --build tests pytest -m security -v
 | Bezpieczeństwa | `security` | 105 | cudze mieszkania i zadania, za krótkie hasło, blokada konta i limity prób, sesje, CSRF, XSS, nagłówki, przekierowania, złośliwe pliki |
 | Endpoint | `endpoint` | 4 | `/health` zwraca 200 i `{"status": "ok"}`, `/ready` sprawdza bazę |
 
-Wynik zawiera pokrycie kodu (wymagane minimum 80%). Te same testy uruchamia CI przy każdym pull requeście.
+Wynik zawiera pokrycie kodu (wymagane minimum 80%). Te same testy uruchamia automatycznie CI (niżej).
+
+## Ciągła integracja
+
+Narzędzie: **GitHub Actions**. Konfiguracja: [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+Pipeline uruchamia się sam po każdym pushu na dowolną gałąź i przy każdym pull requeście. Każde zadanie działa na świeżej maszynie Ubuntu od GitHuba i samo pobiera kod z repozytorium. Zadania wykonują się równolegle:
+
+| Zadanie | Co robi |
+| --- | --- |
+| Testy (pytest + PostgreSQL) | instaluje zależności z `uv.lock`, uruchamia bazę PostgreSQL i wszystkie testy z pokryciem kodu (minimum 80%) |
+| Migracje (Alembic + PostgreSQL) | migracje w górę, w dół i ponownie w górę oraz zgodność modeli z migracjami |
+| Bandit (SAST) | statyczna analiza bezpieczeństwa kodu |
+| pip-audit (zależności) | znane podatności w bibliotekach |
+| gitleaks (sekrety) | hasła i klucze w historii repozytorium |
+| Kontrola szablonów (CSP/XSS) | niebezpieczne konstrukcje w szablonach |
+| Obraz Dockera | budowa obrazu produkcyjnego |
+
+Wynik widać przy commicie i w pull requeście: zielony ptaszek, gdy wszystkie zadania przeszły, albo czerwony krzyżyk z nazwą zadania, które się nie powiodło. Logi są w zakładce Actions. Pull request z czerwonym wynikiem nie jest scalany.
