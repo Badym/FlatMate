@@ -2,8 +2,9 @@ name: CI
 
 on:
   pull_request:
+  # Każdy push na dowolną gałąź; gałęzie Dependabota sprawdza już ich pull request.
   push:
-    branches: [main]
+    branches-ignore: ["dependabot/**"]
 
 permissions:
   contents: read
