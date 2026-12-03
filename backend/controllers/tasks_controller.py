@@ -1,4 +1,4 @@
-"""Trasy zarządzania zadaniami jednorazowymi."""
+"""Trasy zadań: lista, zadania jednorazowe, „Biorę”, „Wykonane” i przypisanie osoby."""
 
 from __future__ import annotations
 
@@ -7,15 +7,19 @@ from typing import TypedDict
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 from flask_login import current_user
+from werkzeug.wrappers import Response
 
 from backend.forms.flat_forms import EmptyActionForm
-from backend.forms.task_forms import TaskForm
+from backend.forms.task_forms import AssignTaskForm, TaskForm
 from backend.models import Task
-from backend.security.access import flat_member_required
+from backend.security.access import flat_admin_required, flat_member_required
 from backend.services.task_service import (
+    ASSIGNEE_NOT_MEMBER_MESSAGE,
     InvalidTaskData,
     InvalidTaskFilter,
+    TaskAlreadyClaimed,
     TaskAlreadyDone,
+    TaskNotAssigned,
     TaskNotFound,
     TaskPermissionDenied,
     TaskService,
@@ -24,6 +28,12 @@ from backend.services.task_service import (
 bp = Blueprint("tasks", __name__, url_prefix="/flats/<int:flat_id>/tasks")
 
 TASK_DONE_MESSAGE = "Wykonanego zadania nie można zmienić ani usunąć."
+TASK_CLAIMED_MESSAGE = "Zadanie jest Twoje."
+TASK_TAKEN_MESSAGE = "Ktoś już wziął to zadanie."
+TASK_MARKED_DONE_MESSAGE = "Zadanie oznaczone jako wykonane."
+TASK_ALREADY_DONE_MESSAGE = "To zadanie jest już wykonane."
+TASK_NOT_ASSIGNED_MESSAGE = "Najpierw weź zadanie z puli."
+TASK_ASSIGNED_MESSAGE = "Przypisano zadanie."
 
 
 class TaskFormData(TypedDict):
@@ -206,3 +216,78 @@ def delete(flat_id: int, task_id: int):
         return redirect(url_for("tasks.index", flat_id=flat_id))
     flash("Usunięto zadanie.", "info")
     return redirect(url_for("tasks.index", flat_id=flat_id))
+
+
+@bp.post("/<int:task_id>/claim")
+@flat_member_required
+def claim(flat_id: int, task_id: int) -> Response:
+    try:
+        _service().claim(flat_id, task_id, current_user.id)
+    except TaskNotFound:
+        abort(404)
+    except TaskPermissionDenied:
+        abort(403)
+    except TaskAlreadyClaimed:
+        flash(TASK_TAKEN_MESSAGE, "warning")
+    except TaskAlreadyDone:
+        flash(TASK_ALREADY_DONE_MESSAGE, "info")
+    else:
+        flash(TASK_CLAIMED_MESSAGE, "success")
+    return _back_to_list(flat_id)
+
+
+@bp.post("/<int:task_id>/done")
+@flat_member_required
+def done(flat_id: int, task_id: int) -> Response:
+    try:
+        _service().mark_done(flat_id, task_id, current_user.id, g.membership.is_admin)
+    except TaskNotFound:
+        abort(404)
+    except TaskPermissionDenied:
+        abort(403)
+    except TaskNotAssigned:
+        flash(TASK_NOT_ASSIGNED_MESSAGE, "warning")
+    except TaskAlreadyDone:
+        flash(TASK_ALREADY_DONE_MESSAGE, "info")
+    else:
+        flash(TASK_MARKED_DONE_MESSAGE, "success")
+    return _back_to_list(flat_id)
+
+
+@bp.post("/<int:task_id>/assign")
+@flat_admin_required
+def assign(flat_id: int, task_id: int) -> Response:
+    service = _service()
+    form = AssignTaskForm()
+    form.assignee_id.choices = [
+        (str(member_id), name) for member_id, name in service.member_choices(flat_id)
+    ]
+    if not form.validate_on_submit():
+        flash(ASSIGNEE_NOT_MEMBER_MESSAGE, "warning")
+        return _back_to_list(flat_id)
+    try:
+        service.assign(
+            flat_id,
+            task_id,
+            is_admin=g.membership.is_admin,
+            assignee_id=int(form.assignee_id.data),
+        )
+    except TaskNotFound:
+        abort(404)
+    except TaskPermissionDenied:
+        abort(403)
+    except TaskAlreadyDone:
+        flash(TASK_ALREADY_DONE_MESSAGE, "info")
+    except InvalidTaskData as exc:
+        flash(str(exc), "warning")
+    else:
+        flash(TASK_ASSIGNED_MESSAGE, "success")
+    return _back_to_list(flat_id)
+
+
+def _back_to_list(flat_id: int) -> Response:
+    """Powrót na listę zadań z filtrem z formularza; nieznana wartość daje wszystkie zadania."""
+    list_filter = request.form.get("filter", "all")
+    if list_filter == "all" or list_filter not in TaskService.LIST_FILTERS:
+        return redirect(url_for("tasks.index", flat_id=flat_id))
+    return redirect(url_for("tasks.index", flat_id=flat_id, filter=list_filter))

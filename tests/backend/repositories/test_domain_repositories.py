@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from backend.core.extensions import db
-from backend.models import MembershipStatus, MemberRole, Task, TaskStatus, TaskType
+from backend.models import MembershipStatus, MemberRole, Recurrence, Task, TaskStatus, TaskType
 from backend.models.types import utcnow
 from backend.repositories import (
     FlatRepository,
@@ -112,3 +114,89 @@ def test_unassign_open_tasks_only_for_user_in_flat(make_flat, make_user, add_mem
     assert done_task.assignee_id == user.id
     assert colleague_task.assignee_id == other_user.id
     assert other_flat_task.assignee_id == user.id
+
+
+class TestTaskStateUpdates:
+    """Warunkowe UPDATE: zmiana przechodzi tylko z oczekiwanego stanu (wyścigi, SR-4)."""
+
+    @pytest.fixture
+    def flat_with_people(self, make_flat, make_user, add_member, default_task_types):
+        flat, user, other = make_flat(), make_user(), make_user()
+        add_member(flat, user)
+        add_member(flat, other)
+
+        def task(**fields) -> Task:
+            created = Task(
+                flat=flat,
+                task_type=default_task_types[0],
+                title="Zadanie",
+                due_date=date(2026, 12, 10),
+                **fields,
+            )
+            db.session.add(created)
+            db.session.commit()
+            return created
+
+        return flat, user, other, task
+
+    def test_claim_succeeds_once(self, flat_with_people) -> None:
+        flat, user, other, task = flat_with_people
+        pool_task = task()
+        repository = TaskRepository()
+
+        assert repository.claim_if_open(flat.id, pool_task.id, user.id) is True
+        assert repository.claim_if_open(flat.id, pool_task.id, other.id) is False
+        assert pool_task.assignee_id == user.id
+
+    def test_claim_skips_templates_and_done_tasks(self, flat_with_people) -> None:
+        flat, user, _other, task = flat_with_people
+        template = task(recurrence=Recurrence.WEEKLY)
+        done = task(status=TaskStatus.DONE, done_at=utcnow())
+        repository = TaskRepository()
+
+        assert repository.claim_if_open(flat.id, template.id, user.id) is False
+        assert repository.claim_if_open(flat.id, done.id, user.id) is False
+        assert template.assignee_id is None
+        assert done.assignee_id is None
+
+    @pytest.mark.security
+    def test_updates_are_scoped_to_flat(self, flat_with_people, make_flat) -> None:
+        _flat, user, _other, task = flat_with_people
+        pool_task = task()
+        foreign_flat = make_flat()
+        repository = TaskRepository()
+
+        assert repository.claim_if_open(foreign_flat.id, pool_task.id, user.id) is False
+        assert repository.assign_if_open(foreign_flat.id, pool_task.id, user.id) is False
+        assert pool_task.assignee_id is None
+
+    def test_mark_done_requires_expected_assignee(self, flat_with_people) -> None:
+        flat, user, other, task = flat_with_people
+        assigned = task(assignee_id=user.id)
+        repository = TaskRepository()
+        now = utcnow()
+
+        assert repository.mark_done_if_open(
+            flat.id, assigned.id, assignee_id=other.id, done_by_id=other.id, done_at=now
+        ) is False
+        assert assigned.status is TaskStatus.OPEN
+
+        assert repository.mark_done_if_open(
+            flat.id, assigned.id, assignee_id=user.id, done_by_id=user.id, done_at=now
+        ) is True
+        assert (assigned.status, assigned.done_by_id, assigned.done_at) == (TaskStatus.DONE, user.id, now)
+
+        assert repository.mark_done_if_open(
+            flat.id, assigned.id, assignee_id=user.id, done_by_id=user.id, done_at=now
+        ) is False
+
+    def test_assign_changes_only_open_tasks(self, flat_with_people) -> None:
+        flat, user, other, task = flat_with_people
+        open_task = task(assignee_id=user.id)
+        done = task(assignee_id=user.id, status=TaskStatus.DONE, done_at=utcnow())
+        repository = TaskRepository()
+
+        assert repository.assign_if_open(flat.id, open_task.id, other.id) is True
+        assert repository.assign_if_open(flat.id, done.id, other.id) is False
+        assert open_task.assignee_id == other.id
+        assert done.assignee_id == user.id

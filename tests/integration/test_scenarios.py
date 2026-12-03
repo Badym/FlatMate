@@ -17,7 +17,7 @@ import pytest
 from flask.testing import FlaskClient
 
 from backend.core.extensions import db
-from backend.models import MemberRole, Membership, MembershipStatus, Task
+from backend.models import MemberRole, Membership, MembershipStatus, Task, TaskStatus
 from backend.repositories import UserRepository
 
 pytestmark = pytest.mark.integration
@@ -213,3 +213,38 @@ def test_admin_hands_over_flat_and_leaves_with_tasks_returned_to_pool(
     assert roommate.get(f"/flats/{flat_id}/invites").status_code == 200
     assert "Sprzątanie łazienki" in _task_list(roommate, flat_id, "pool")
     assert db.session.query(Task).one().assignee_id is None
+
+
+def test_roommate_takes_task_from_pool_and_marks_it_done(
+    app, app_ctx, default_task_types, test_password
+) -> None:
+    admin, roommate = app.test_client(), app.test_client()
+    _register(admin, "Ola", "ola@example.com", test_password)
+    flat_id = _create_flat(admin, "Mieszkanie")
+    invite_link = _invite_link(admin, flat_id)
+    _register(roommate, "Kuba", "kuba@example.com", test_password)
+    roommate.post(invite_link)
+    admin.post(_member_action(admin, flat_id, "approve"))
+    admin.post(
+        f"/flats/{flat_id}/tasks/new",
+        data=_task_data(
+            "Kupić środki czystości", default_task_types[0].id, date.today() + timedelta(days=1), None
+        ),
+    )
+    task = db.session.query(Task).one()
+    assert "Kupić środki czystości" in _task_list(roommate, flat_id, "pool")
+
+    taken = roommate.post(
+        f"/flats/{flat_id}/tasks/{task.id}/claim", data={"filter": "pool"}, follow_redirects=True
+    )
+    assert "Zadanie jest Twoje." in taken.get_data(as_text=True)
+    assert "Kupić środki czystości" in _task_list(roommate, flat_id, "mine")
+    assert "Kupić środki czystości" not in _task_list(admin, flat_id, "pool")
+
+    finished = roommate.post(
+        f"/flats/{flat_id}/tasks/{task.id}/done", data={"filter": "done"}, follow_redirects=True
+    )
+    assert "Zadanie oznaczone jako wykonane." in finished.get_data(as_text=True)
+    assert "Kupić środki czystości" in _task_list(admin, flat_id, "done")
+    assert "Kupić środki czystości" not in _task_list(roommate, flat_id, "mine")
+    assert (task.status, task.done_by_id) == (TaskStatus.DONE, _user_id("kuba@example.com"))

@@ -313,3 +313,178 @@ def test_done_task_cannot_be_edited_or_deleted(
     deleted = client.post(f"/flats/{flat.id}/tasks/{task.id}/delete")
     assert deleted.status_code == 302
     assert db.session.get(Task, task.id) is not None
+
+
+def _flash(client) -> str:
+    """Odbiera komunikaty flash zapisane w sesji przez ostatnie żądanie."""
+    with client.session_transaction() as session:
+        messages = [message for _category, message in session.pop("_flashes", [])]
+    return " ".join(messages)
+
+
+def test_member_takes_task_from_pool_and_marks_it_done(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    task = _task(flat, default_task_types[0], admin, assignee_id=None)
+    login(member)
+
+    claimed = client.post(f"/flats/{flat.id}/tasks/{task.id}/claim", data={"filter": "pool"})
+    assert claimed.status_code == 302
+    assert claimed.headers["Location"].endswith(f"/flats/{flat.id}/tasks?filter=pool")
+    assert "Zadanie jest Twoje." in _flash(client)
+    assert task.assignee_id == member.id
+
+    done = client.post(f"/flats/{flat.id}/tasks/{task.id}/done", data={"filter": "mine"})
+    assert done.status_code == 302
+    assert done.headers["Location"].endswith(f"/flats/{flat.id}/tasks?filter=mine")
+    assert "Zadanie oznaczone jako wykonane." in _flash(client)
+    assert task.status is TaskStatus.DONE
+    assert task.done_by_id == member.id
+
+
+def test_task_actions_explain_why_nothing_changed(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    taken = _task(flat, default_task_types[0], admin, assignee_id=admin.id)
+    pool = _task(flat, default_task_types[0], admin, title="Do wzięcia", assignee_id=None)
+    login(member)
+
+    client.post(f"/flats/{flat.id}/tasks/{taken.id}/claim")
+    assert "Ktoś już wziął to zadanie." in _flash(client)
+    assert taken.assignee_id == admin.id
+
+    client.post(f"/flats/{flat.id}/tasks/{pool.id}/done")
+    assert "Najpierw weź zadanie z puli." in _flash(client)
+    assert pool.status is TaskStatus.OPEN
+
+    client.post(f"/flats/{flat.id}/tasks/{pool.id}/claim")
+    client.post(f"/flats/{flat.id}/tasks/{pool.id}/done")
+    _flash(client)
+    client.post(f"/flats/{flat.id}/tasks/{pool.id}/done")
+    assert "To zadanie jest już wykonane." in _flash(client)
+
+
+def test_unknown_filter_in_action_form_falls_back_to_all(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    task = _task(flat, default_task_types[0], admin, assignee_id=None)
+    login(admin)
+
+    response = client.post(f"/flats/{flat.id}/tasks/{task.id}/claim", data={"filter": "https://evil.example"})
+
+    assert response.headers["Location"].endswith(f"/flats/{flat.id}/tasks")
+
+
+def test_admin_assigns_task_to_member(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    task = _task(flat, default_task_types[0], admin, assignee_id=None)
+    login(admin)
+
+    response = client.post(f"/flats/{flat.id}/tasks/{task.id}/assign", data={"assignee_id": str(member.id)})
+
+    assert response.status_code == 302
+    assert "Przypisano zadanie." in _flash(client)
+    assert task.assignee_id == member.id
+
+
+@pytest.mark.security
+def test_member_cannot_mark_another_members_task_done(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member, other = make_user(), make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    add_member(flat, other)
+    task = _task(flat, default_task_types[0], admin, assignee_id=other.id)
+    login(member)
+
+    assert client.post(f"/flats/{flat.id}/tasks/{task.id}/done").status_code == 403
+    assert task.status is TaskStatus.OPEN
+
+
+@pytest.mark.security
+def test_only_admin_assigns_and_only_to_active_member(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member, outsider = make_user(), make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    task = _task(flat, default_task_types[0], admin, assignee_id=None)
+
+    login(member)
+    assert client.post(
+        f"/flats/{flat.id}/tasks/{task.id}/assign", data={"assignee_id": str(member.id)}
+    ).status_code == 403
+
+    login(admin)
+    client.post(f"/flats/{flat.id}/tasks/{task.id}/assign", data={"assignee_id": str(outsider.id)})
+    assert "Wybierz aktywnego członka tego mieszkania." in _flash(client)
+    assert task.assignee_id is None
+
+
+@pytest.mark.security
+def test_task_actions_are_scoped_to_flat(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    owner, intruder = make_user(), make_user()
+    flat = make_flat(admin=owner)
+    own_flat = make_flat(admin=intruder)
+    task = _task(flat, default_task_types[0], owner, assignee_id=None)
+    login(intruder)
+
+    for action in ("claim", "done", "assign"):
+        assert client.post(f"/flats/{flat.id}/tasks/{task.id}/{action}").status_code == 404
+        assert client.post(
+            f"/flats/{own_flat.id}/tasks/{task.id}/{action}", data={"assignee_id": str(intruder.id)}
+        ).status_code == 404
+    assert task.assignee_id is None
+    assert task.status is TaskStatus.OPEN
+
+
+@pytest.mark.security
+def test_task_actions_require_post_and_csrf_token(
+    make_app, make_user, make_flat, default_task_types
+) -> None:
+    client = make_app(WTF_CSRF_ENABLED=True).test_client()
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    task = _task(flat, default_task_types[0], admin, assignee_id=None)
+    with client.session_transaction() as session:
+        session["_user_id"] = admin.session_token
+
+    assert client.get(f"/flats/{flat.id}/tasks/{task.id}/claim").status_code == 405
+    assert client.post(f"/flats/{flat.id}/tasks/{task.id}/claim").status_code == 400
+    assert client.post(f"/flats/{flat.id}/tasks/{task.id}/done").status_code == 400
+    assert task.assignee_id is None
+
+
+def test_done_task_cannot_be_taken_or_reassigned(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    task = _task(
+        flat, default_task_types[0], admin,
+        assignee_id=admin.id, status=TaskStatus.DONE, done_at=utcnow(), done_by_id=admin.id,
+    )
+    login(admin)
+
+    client.post(f"/flats/{flat.id}/tasks/{task.id}/claim")
+    assert "To zadanie jest już wykonane." in _flash(client)
+
+    client.post(f"/flats/{flat.id}/tasks/{task.id}/assign", data={"assignee_id": str(member.id)})
+    assert "To zadanie jest już wykonane." in _flash(client)
+    assert task.assignee_id == admin.id

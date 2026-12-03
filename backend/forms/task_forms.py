@@ -61,3 +61,18 @@ class TaskForm(FlaskForm):
         ],
     )
     submit = SubmitField()
+
+
+class AssignTaskForm(FlaskForm):
+    """Przypisanie zadania przez admina; lista wyboru to aktywni członkowie mieszkania."""
+
+    assignee_id = SelectField(
+        "Osoba",
+        choices=[],
+        validate_choice=False,
+        validators=[
+            InputRequired(message="Wybierz osobę."),
+            validate_selected_choice,
+        ],
+    )
+    submit = SubmitField("Przypisz")
