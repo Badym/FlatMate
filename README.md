@@ -33,11 +33,10 @@ Projekt realizowany w ramach przedmiotu **Projektowanie, Bezpieczeństwo i Opera
 
 - rejestracja, logowanie i edycja profilu,
 - mieszkania z rolą admina; dołączanie przez link zaproszenia z akceptacją admina,
-- tworzenie, edycja i usuwanie zadań jednorazowych z typem, terminem i przypisaniem; przegląd z filtrami: moje, pula, wszystkie, zaległe i wykonane,
-- zadania jednorazowe i cykliczne z typami, terminami; rotacja, stała osoba lub pula „do wzięcia”,
-- kalendarz zadań mieszkania.
+- zadania jednorazowe i cykliczne (codziennie, co tydzień, co miesiąc) z typem i terminem; rotacja, stała osoba lub pula „do wzięcia”; przyciski „Biorę” i „Wykonane”,
+- strona mieszkania: kalendarz miesiąca z zadaniami w kolorach osób, liczniki (moje, do wzięcia, zaległe) i zwijana lista zadań z filtrami: wszystkie, moje, pula, zaległe i wykonane.
 
-Obecnie działają: konta i profil, mieszkania z zaproszeniami i zarządzaniem członkami oraz zadania jednorazowe. Zadania cykliczne, przejmowanie i oznaczanie zadań jako wykonane oraz kalendarz są w kolejnych etapach.
+Wszystkie funkcje z listy działają. „Dziś” i „zaległe” liczone są w strefie Europe/Warsaw (ustawienie `APP_TIMEZONE`).
 
 ## Struktura projektu
 
@@ -103,7 +102,7 @@ Przy pierwszym uruchomieniu skrypt tworzy z `.env.example` lokalny plik `.env` z
 
 ### Dane demo i tryb deweloperski
 
-Dane demonstracyjne można utworzyć poleceniem `docker compose exec web flask --app wsgi seed-demo`. Wygenerowane hasło znajduje się w `.env` w polu `DEMO_PASSWORD`; zaloguj się np. jako `ola@flatmate.example`. Polecenie seedowania jest wyłączone w środowisku produkcyjnym.
+Dane demonstracyjne (trzy konta, mieszkanie, zadania jednorazowe i serie z rotacją) można utworzyć poleceniem `docker compose exec web flask --app wsgi seed-demo`. Wygenerowane hasło znajduje się w `.env` w polu `DEMO_PASSWORD`; zaloguj się np. jako `ola@flatmate.example`. Polecenie seedowania jest wyłączone w środowisku produkcyjnym.
 
 Tryb deweloperski z automatycznym przeładowaniem kodu i biblioteką komponentów pod `/_ui/`:
 
@@ -133,9 +132,9 @@ docker compose --profile test run --rm --build tests pytest -m security -v
 
 | Kategoria | Marker | Testów | Zakres |
 | --- | --- | --- | --- |
-| Jednostkowe | `unit` | 214 | pojedyncze funkcje: rejestracja, logowanie, profil i awatar, mieszkania i zaproszenia, zadania i filtry, modele, repozytoria, konfiguracja |
-| Integracyjne | `integration` | 5 | scenariusze użytkownika w `tests/integration/`: konto i profil, zmiana hasła, dołączenie przez zaproszenie, zadanie od dodania do usunięcia, przekazanie mieszkania |
-| Bezpieczeństwa | `security` | 105 | cudze mieszkania i zadania, za krótkie hasło, blokada konta i limity prób, sesje, CSRF, XSS, nagłówki, przekierowania, złośliwe pliki |
+| Jednostkowe | `unit` | 314 | pojedyncze funkcje: rejestracja, logowanie, profil i awatar, mieszkania i zaproszenia, zadania i filtry, „Biorę” i „Wykonane”, terminy i rotacja serii, kalendarz, modele, repozytoria, konfiguracja |
+| Integracyjne | `integration` | 8 | scenariusze użytkownika w `tests/integration/`: konto i profil, zmiana hasła, dołączenie przez zaproszenie, zadanie od dodania do usunięcia, przekazanie mieszkania, „Biorę” i „Wykonane”, rotacja serii, kalendarz strony mieszkania |
+| Bezpieczeństwa | `security` | 140 | cudze mieszkania i zadania, wyścigi przy „Biorę” i „Wykonane”, rotacja tylko przez admina, zakres miesiąca w kalendarzu, za krótkie hasło, blokada konta i limity prób, sesje, CSRF, XSS, nagłówki, przekierowania, złośliwe pliki |
 | Endpoint | `endpoint` | 4 | `/health` zwraca 200 i `{"status": "ok"}`, `/ready` sprawdza bazę |
 
 Wynik zawiera pokrycie kodu (wymagane minimum 80%). Te same testy uruchamia automatycznie CI (niżej).

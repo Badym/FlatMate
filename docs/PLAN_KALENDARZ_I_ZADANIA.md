@@ -2,6 +2,11 @@
 
 Rozwinięcie etapów 6–8 z [PLAN_IMPLEMENTACJI.md](PLAN_IMPLEMENTACJI.md). Kolejność: najpierw backend warstwa po warstwie (testy przed kodem), potem frontend. Schemat bazy już ma wszystkie potrzebne kolumny (`tasks.status`, `done_at`, `done_by_id`, `recurrence`, `assignment_mode`, `parent_task_id`, `occurrence_index`, tabela `rotation_members`), więc **plan nie wymaga migracji**.
 
+**Stan (2026-12-04): fazy 1–5 zrobione.** Różnice względem planu:
+- filtr listy na stronie mieszkania i przekierowanie `/flats/<id>/tasks` weszły w fazie 4, a nie 3, żeby lista nie zniknęła ze strony przed powstaniem nowego miejsca;
+- edycja serii: zmiana daty startu lub częstotliwości zaczyna serię od nowa (D-34 w PLAN_IMPLEMENTACJI.md);
+- „Oddaję” (zwrot wziętego zadania do puli) i strona typów zadań mieszkania nie są zrobione.
+
 ## Cel
 
 1. Po zalogowaniu: lista mieszkań (`/flats`, jest), karta prowadzi do strony mieszkania.
@@ -140,10 +145,10 @@ Rozwinięcie etapów 6–8 z [PLAN_IMPLEMENTACJI.md](PLAN_IMPLEMENTACJI.md). Kol
 | 4 | `feat/strona-mieszkania` | kalendarz, zwijana lista, komponenty, formularz serii |
 | 5 | `docs/kalendarz-i-zadania` | dane demo, README, plan |
 
-## Do potwierdzenia
+## Decyzje (potwierdzone)
 
-1. Kalendarz i lista na stronie mieszkania (`/flats/<id>`), a dotychczasowa lista `/flats/<id>/tasks` przekierowuje tam.
-2. Strefa czasowa `Europe/Warsaw` dla „dziś” i „zaległe”.
+1. Kalendarz i lista na stronie mieszkania (`/flats/<id>`), a dotychczasowa lista `/flats/<id>/tasks` przekierowuje tam (D-33).
+2. Strefa czasowa `Europe/Warsaw` dla „dziś” i „zaległe” (D-32).
 3. Tydzień w kalendarzu od poniedziałku.
 4. „Wykonane” może kliknąć osoba przypisana albo admin (D-9).
-5. Czy dodać „Oddaję” (zwrot wziętego zadania do puli)? W pierwotnym planie go nie ma.
+5. „Oddaję” (zwrot wziętego zadania do puli): poza zakresem tego planu.

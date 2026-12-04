@@ -46,6 +46,9 @@ Oznaczenia: **FR-x** to wymaganie funkcjonalne, **SR-x** to wymaganie bezpiecze�
 | D-29 | Awatary | pliki statyczne `frontend/static/uploads/avatars/` z losową 128-bitową nazwą, w Dockerze osobny wolumen; każdy obraz dekodowany i zapisywany od nowa (PNG/JPEG, 256×256, bez metadanych) | prosto i bez osobnej trasy; nazwa nie do zgadnięcia, a treść pliku zawsze pochodzi z Pillow |
 | D-30 | Adresy kont demo i testów | demo: `@flatmate.example`, testy: `@example.com` | domeny zarezerwowane (RFC 2606); `.test` odpada, bo email-validator odrzuca ją jako domenę specjalnego użytku |
 | D-31 | Bez punktów i rankingu | aplikacja nie liczy punktów; kolumny `task_types.default_points` i `tasks.points` usuwa migracja `6149f4a785f5`; diagram B (PNG) nadal pokazuje „oznaczenie + punkty” | prostszy interfejs i mniej pól w formularzach zadań |
+| D-32 | Strefa czasowa dat | „dziś” i „zaległe” liczone w strefie mieszkańców: `core/clock.py` (`clock.today()`), ustawienie `APP_TIMEZONE` (domyślnie `Europe/Warsaw`, w testach `UTC`); zależność `tzdata` | zadanie nie staje się zaległe o pierwszej w nocy czasu polskiego; na Windowsie bez Dockera nie ma systemowej bazy stref |
+| D-33 | Kalendarz i lista na stronie mieszkania | `GET /flats/<id>?month=RRRR-MM&filter=…` pokazuje liczniki, kalendarz miesiąca i zwijaną listę zadań; dawny adres `/flats/<id>/tasks` przekierowuje tam z filtrem | jedno miejsce pracy z zadaniami zamiast trzech ekranów (pulpit, kalendarz, lista) |
+| D-34 | Edycja serii | zmiany obejmują niewykonane wystąpienia od dziś; zmiana daty startu lub częstotliwości zaczyna serię od nowa, a dotychczasowe wystąpienia zostają jako zwykłe zadania (historia i zaległe); pojedynczego wystąpienia nie edytuje się osobno | numery wystąpień przestałyby pasować do terminów; edycja całej serii jest prostsza i przewidywalna |
 
 ---
 
@@ -284,7 +287,7 @@ Strona profilu ma trzy niezależne formularze z prefiksami (`profile-`, `passwor
 | --- | --- | --- | --- |
 | GET | `/flats` | „Moje mieszkania” | zalogowany |
 | GET/POST | `/flats/new` | utworzenie, twórca = admin (FR-3) | zalogowany |
-| GET | `/flats/<id>` | pulpit: moje zadania, pula, zaległe | członek |
+| GET | `/flats/<id>` | strona mieszkania: liczniki (moje, do wzięcia, zaległe), kalendarz miesiąca (`?month=`) i lista zadań z filtrami (`?filter=`), D-33 | członek |
 | POST | `/flats/<id>/leave` | opuszczenie; admin dostaje komunikat o przekazaniu roli, a jedyny członek trafia do potwierdzenia usunięcia mieszkania (D-11) | członek |
 | GET | `/flats/<id>/members` | lista członków i prośby | członek (akcje: admin) |
 | POST | `/flats/<id>/members/<mid>/approve` | akceptacja, tylko `pending` (FR-4) | admin |
@@ -299,19 +302,19 @@ Strona profilu ma trzy niezależne formularze z prefiksami (`profile-`, `passwor
 ### tasks
 | Metoda | URL | Opis | Rola |
 | --- | --- | --- | --- |
-| GET | `/flats/<id>/tasks` | lista z filtrami (moje / pula / wszystkie / zaległe / wykonane) | członek |
+| GET | `/flats/<id>/tasks` | przekierowanie na stronę mieszkania z tym samym filtrem (D-33) | członek |
 | GET/POST | `/flats/<id>/tasks/new` | nowe zadanie lub seria (FR-6, FR-7) | członek: dla siebie lub do puli; inna osoba lub rotacja z innymi → admin (D-8) |
 | GET/POST | `/flats/<id>/tasks/<tid>/edit` | edycja zadania lub szablonu serii | autor lub admin; zmiana osoby na inną niż autor → admin |
 | POST | `/flats/<id>/tasks/<tid>/delete` | usunięcie zadania lub serii (sekcja 3.1) | autor lub admin |
 | POST | `/flats/<id>/tasks/<tid>/claim` | „Biorę” z puli (FR-8), warunkowy UPDATE | członek |
 | POST | `/flats/<id>/tasks/<tid>/assign` | przypisanie osoby | admin |
 | POST | `/flats/<id>/tasks/<tid>/done` | oznaczenie wykonania, warunkowy UPDATE; zadanie bez osoby → komunikat (D-9) | przypisany lub admin |
-| GET/POST | `/flats/<id>/task-types` | typy zadań mieszkania | admin |
+| GET/POST | `/flats/<id>/task-types` | typy zadań mieszkania (jeszcze niezrobione; są typy globalne) | admin |
 
 ### calendar
 | Metoda | URL | Opis |
 | --- | --- | --- |
-| GET | `/flats/<id>/calendar?month=YYYY-MM` | siatka miesiąca renderowana po stronie serwera (FR-9): zapisane wystąpienia oraz wyliczone „planowane” poza horyzontem; kolor = klasa `.u-color-N` |
+| GET | `/flats/<id>?month=YYYY-MM` (D-33) | siatka miesiąca renderowana po stronie serwera (FR-9): zapisane wystąpienia oraz wyliczone „planowane” poza horyzontem; kolor = klasa `.u-color-N` |
 
 Kalendarz robimy bez zewnętrznej biblioteki JS, żeby utrzymać prosty CSP. Siatkę generuje moduł `calendar` z biblioteki standardowej. Parametr `month` przechodzi walidację formatu i zakresu (np. ±24 miesiące), żeby nie generować dowolnie dużych wyliczeń.
 
@@ -390,7 +393,7 @@ Cel pokrycia: **≥ 80%** (`pytest --cov=backend --cov-fail-under=80`).
 
 ## 8. CI/CD – GitHub Actions (diagram C)
 
-`.github/workflows/ci.yml`, uruchamiany na `pull_request` i `push` do `main`, z równoległymi jobami:
+`.github/workflows/ci.yml`, uruchamiany na każdy `pull_request` i `push` na dowolną gałąź (poza `dependabot/**`, które sprawdza ich pull request), z równoległymi jobami:
 
 Każdy job instaluje zależności przez `astral-sh/setup-uv` i `uv sync --locked`.
 
@@ -425,9 +428,9 @@ Każdy etap to osobna gałąź i PR przechodzący przez CI. Po wspólnym etapie 
 | **3. Fundament** (zrobione) | razem, krótko | wszystkie modele z sekcji 3 (kaskady, ograniczenia) i pierwsza migracja Alembica, `flask seed-demo`, typy domyślne, dekoratory `@flat_member_required` / `@flat_admin_required`, helpery walidacji przynależności, `audit.py`, fixture'y testowe z logowaniem przez sesję, szkielet `release_member_tasks`, aktualizacja diagramu bazy | obie ścieżki mogą pracować niezależnie |
 | **4. Auth + profil** (zrobione) | A | rejestracja, logowanie z limiterem i blokadą konta, `session_token`, wylogowanie, `is_safe_next`, profil z paletą kolorów, zmiana hasła, awatary | FR-1, FR-2; SR-1, 2, 3, 9 |
 | **5. Mieszkania i członkowie** (zrobione) | A | tworzenie, pulpit, zaproszenia, prośby, akceptacja, odrzucenie, usuwanie, przekazanie roli, opuszczenie, usunięcie mieszkania, `remove_member` | FR-3, 4, 5; SR-4, 8; testy IDOR i eskalacji |
-| **6. Zadania** | B | CRUD zadań jednorazowych, typy, pula, „Biorę”, przypisanie, wykonanie (warunkowe UPDATE), walidacja ID z formularzy | FR-6, FR-8 |
-| **7. Zadania cykliczne** | B | `services/recurrence.py`, szablony i wystąpienia, tryby fixed / rotation / pool, `rotation_member`, implementacja `release_member_tasks` | FR-7, testy rotacji |
-| **8. Kalendarz** | B | widok miesiąca, nawigacja, wystąpienia planowane, kolory użytkowników | FR-9 |
+| **6. Zadania** (zrobione) | B | CRUD zadań jednorazowych, typy, pula, „Biorę”, przypisanie, wykonanie (warunkowe UPDATE), walidacja ID z formularzy | FR-6, FR-8 |
+| **7. Zadania cykliczne** (zrobione) | B | `services/recurrence.py`, szablony i wystąpienia, tryby fixed / rotation / pool, `rotation_member`, implementacja `release_member_tasks` | FR-7, testy rotacji |
+| **8. Kalendarz** (zrobione) | B | widok miesiąca, nawigacja, wystąpienia planowane, kolory użytkowników | FR-9 |
 | **9. Utwardzenie, DAST, wdrożenie** | A (review B) | przegląd CSP i szablonów, wolumen na awatary, `ProxyFix` za proxy, wybór hosta z HTTPS (D-16), ZAP z logowaniem, poprawki z raportu, pokrycie ≥ 80% | raport ZAP, raport Bandit, działająca instancja |
 | **10. Dokumentacja końcowa** | razem | instrukcja uruchomienia w README, zrzuty ekranu, opis wyników skanów, aktualizacja modelu zagrożeń: status kontroli i ryzyka szczątkowe (enumeracja przy rejestracji, celowa blokada cudzego konta, wylogowanie na wszystkich urządzeniach, przesuwanie kolejki rotacji) | gotowe do oddania |
 
@@ -496,3 +499,4 @@ uv run flask --app wsgi db migrate -m "opis zmiany"             # nowa migracja 
 - **v7 (2026-10-23):** testy wyłącznie na PostgreSQL (D-26): baza `db-test` dostępna lokalnie, usunięte obejścia dla SQLite z kodu i migracji.
 - **v8 (2026-10-23):** etap 4 zrobiony: rejestracja, logowanie z limitem na IP i blokadą konta, wylogowanie z rotacją tokenu, bezpieczne `next`, profil (nazwa, kolor, hasło, awatar), lista mieszkań, menu użytkownika; decyzje D-27–D-30.
 - **v9 (2026-10-28):** uproszczenie interfejsu: krótsze teksty na stronie głównej, w logowaniu, rejestracji, profilu i liście mieszkań, bez sekcji o bezpieczeństwie na stronie głównej; punkty i ranking usunięte z aplikacji (D-31), w bibliotece komponentów ranking zastąpiła lista członków; pliki awatarów zapisywane z prawami 0644.
+- **v10 (2026-12-04):** etapy 6–8 zrobione według [PLAN_KALENDARZ_I_ZADANIA.md](PLAN_KALENDARZ_I_ZADANIA.md): „Biorę”, „Wykonane” i przypisanie przez admina (warunkowe UPDATE), serie z rotacją, stałą osobą albo pulą (`services/recurrence.py`, `RecurrenceService`, pełne `release_member_tasks`), kalendarz miesiąca i strona mieszkania z licznikami i listą zadań, dane demo z seriami; decyzje D-32–D-34; CI na każdy push i pull request.
