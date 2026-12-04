@@ -64,6 +64,16 @@ class TaskRepository(FlatScopedRepository[Task]):
         )
         return list(self._session.scalars(statement))
 
+    def count_summary(self, flat_id: int, user_id: int, today: date) -> tuple[int, int, int]:
+        """Otwarte zadania do zrobienia: (moje, w puli, zaległe) w jednym zapytaniu."""
+        statement = select(
+            func.count().filter(Task.assignee_id == user_id),
+            func.count().filter(Task.assignee_id.is_(None)),
+            func.count().filter(Task.due_date < today),
+        ).where(Task.flat_id == flat_id, Task.status == TaskStatus.OPEN, IS_TASK_TO_DO)
+        mine, pool, overdue = self._session.execute(statement).one()
+        return mine, pool, overdue
+
     def count_open(self, flat_id: int) -> int:
         """Niewykonane zadania do zrobienia (bez szablonów serii, które same nie są zadaniami)."""
         statement = select(func.count()).select_from(Task).where(

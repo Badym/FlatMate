@@ -478,3 +478,143 @@ def test_flat_page_rejects_invalid_or_distant_month(client, login, make_user, ma
     login(admin)
 
     assert client.get(f"/flats/{flat.id}", query_string={"month": month}).status_code == 400
+
+
+def _task_list_section(html: str) -> str:
+    import re
+
+    match = re.search(r'<section[^>]*id="zadania".*?</section>', html, re.DOTALL)
+    assert match is not None
+    return match.group(0)
+
+
+def _stat(html: str, label: str) -> str:
+    import re
+
+    match = re.search(rf'{label}</div>\s*<div class="fm-stat-value">(\d+)</div>', html)
+    assert match is not None, label
+    return match.group(1)
+
+
+def test_flat_page_shows_counters_list_and_task_actions(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    today = date.today()
+
+    def task(title: str, due: date, assignee) -> Task:
+        created = Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin,
+            title=title, due_date=due, assignee_id=assignee.id if assignee else None,
+        )
+        db.session.add(created)
+        return created
+
+    mine = task("Moje pranie", today, member)
+    pool = task("Do wzięcia", today + timedelta(days=1), None)
+    late = task("Zaległe okna", today - timedelta(days=2), admin)
+    db.session.commit()
+    login(member)
+
+    html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+
+    assert (_stat(html, "Moje zadania"), _stat(html, "Do wzięcia"), _stat(html, "Zaległe")) == ("1", "1", "1")
+    section = _task_list_section(html)
+    assert "<details" in section
+    assert f'action="/flats/{flat.id}/tasks/{pool.id}/claim"' in section
+    assert f'action="/flats/{flat.id}/tasks/{mine.id}/done"' in section
+    assert f'action="/flats/{flat.id}/tasks/{late.id}/done"' not in section
+    assert f"/flats/{flat.id}/tasks/{mine.id}/edit" not in section
+
+
+def test_flat_page_keeps_month_and_filter_in_task_forms(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    from backend.services.calendar_service import MonthRef
+
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    task = Task(
+        flat=flat, task_type=default_task_types[0], created_by=admin,
+        title="Do wzięcia", due_date=date.today(), assignee_id=None,
+    )
+    db.session.add(task)
+    db.session.commit()
+    login(admin)
+    next_month = MonthRef(date.today().year, date.today().month).shift(1).key
+
+    section = _task_list_section(
+        client.get(f"/flats/{flat.id}", query_string={"month": next_month, "filter": "pool"}).get_data(as_text=True)
+    )
+    assert f'name="month" value="{next_month}"' in section
+    assert 'name="filter" value="pool"' in section
+
+    response = client.post(
+        f"/flats/{flat.id}/tasks/{task.id}/claim", data={"month": next_month, "filter": "pool"}
+    )
+    location = response.headers["Location"]
+    assert f"month={next_month}" in location
+    assert "filter=pool" in location
+    assert location.endswith("#zadania")
+
+
+@pytest.mark.security
+def test_invalid_month_in_task_form_is_ignored(client, login, make_user, make_flat, default_task_types) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    task = Task(
+        flat=flat, task_type=default_task_types[0], created_by=admin,
+        title="Do wzięcia", due_date=date.today(), assignee_id=None,
+    )
+    db.session.add(task)
+    db.session.commit()
+    login(admin)
+
+    response = client.post(
+        f"/flats/{flat.id}/tasks/{task.id}/claim", data={"month": "9999-99", "filter": "pool"}
+    )
+
+    assert "month=" not in response.headers["Location"]
+
+
+def test_flat_page_menu_offers_leaving_and_deleting(client, login, make_user, make_flat, add_member) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+
+    login(admin)
+    admin_html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+    login(member)
+    member_html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+
+    assert f'action="/flats/{flat.id}/leave"' in admin_html
+    assert f'href="/flats/{flat.id}/delete"' in admin_html
+    assert f'action="/flats/{flat.id}/leave"' in member_html
+    assert f'href="/flats/{flat.id}/delete"' not in member_html
+    assert f'href="/flats/{flat.id}/tasks/new"' in member_html
+
+
+def test_flat_card_shows_my_and_overdue_tasks(client, login, make_user, make_flat, add_member, default_task_types) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    member_id, admin_id = member.id, admin.id
+    db.session.add_all([
+        Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin, title="Moje",
+            due_date=date.today(), assignee_id=member_id,
+        ),
+        Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin, title="Spóźnione",
+            due_date=date.today() - timedelta(days=1), assignee_id=admin_id,
+        ),
+    ])
+    db.session.commit()
+    login(member)
+
+    html = client.get("/flats").get_data(as_text=True)
+
+    assert "Twoje: 1" in html
+    assert "Zaległe: 1" in html

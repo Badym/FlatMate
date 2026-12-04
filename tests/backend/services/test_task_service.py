@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, date
+from datetime import UTC, date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -291,3 +291,18 @@ def test_unexplained_conflict_falls_back_to_operation_error(home, monkeypatch) -
         TaskService().claim(home.flat.id, task.id, home.member.id)
 
     assert task.assignee_id is None
+
+
+def test_summary_counts_my_pool_and_overdue_tasks(home) -> None:
+    today = date(2026, 12, 10)
+    _task(home.flat, home.task_type, home.admin, assignee_id=home.member.id, due_date=today)
+    _task(home.flat, home.task_type, home.admin, assignee_id=home.member.id, due_date=today - timedelta(days=1))
+    _pool_task(home, due_date=today + timedelta(days=1))
+    _pool_task(home, due_date=today - timedelta(days=3))
+    _task(home.flat, home.task_type, home.admin, assignee_id=home.other.id, due_date=today + timedelta(days=2))
+    _done_task(home, home.member)
+    _template(home)
+
+    summary = TaskService().summary(home.flat.id, home.member.id, today)
+
+    assert (summary.mine, summary.pool, summary.overdue) == (2, 2, 2)

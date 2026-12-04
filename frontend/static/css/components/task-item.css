@@ -61,3 +61,16 @@
 .fm-task-done .fm-icon-chip {
   --fm-chip-rgb: 22, 163, 74;
 }
+
+.fm-task-side {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.fm-task-side form {
+  margin: 0;
+}

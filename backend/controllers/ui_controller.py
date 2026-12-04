@@ -10,6 +10,7 @@ from flask import Blueprint, render_template
 
 from backend.core.constants import USER_COLORS
 from backend import demo_data
+from backend.controllers.flats_controller import TASK_LIST_FILTERS
 
 bp = Blueprint("ui", __name__, url_prefix="/_ui")
 
@@ -22,4 +23,6 @@ def components() -> str:
         members=demo_data.MEMBERS,
         tasks=demo_data.TASKS,
         week=demo_data.WEEK,
+        month=demo_data.demo_month(),
+        filter_options=TASK_LIST_FILTERS,
     )

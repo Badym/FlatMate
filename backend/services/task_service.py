@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, NoReturn
 
@@ -54,6 +55,13 @@ class InvalidTaskFilter(TaskActionError):
     pass
 
 
+@dataclass(frozen=True)
+class TaskSummary:
+    mine: int
+    pool: int
+    overdue: int
+
+
 class TaskService:
     LIST_FILTERS: tuple[TaskListFilter, ...] = ("all", "mine", "pool", "overdue", "done")
 
@@ -78,6 +86,11 @@ class TaskService:
 
         RecurrenceService(tasks=self._tasks).ensure_occurrences(flat_id, today)
         return self._tasks.list_tasks(flat_id, list_filter, user_id, today)
+
+    def summary(self, flat_id: int, user_id: int, today: date) -> TaskSummary:
+        """Liczniki na stronie mieszkania: moje otwarte, w puli i zaległe zadania."""
+        mine, pool, overdue = self._tasks.count_summary(flat_id, user_id, today)
+        return TaskSummary(mine=mine, pool=pool, overdue=overdue)
 
     def get_editable(self, flat_id: int, task_id: int, user_id: int, is_admin: bool) -> Task:
         """Zadanie jednorazowe albo szablon serii do edycji lub usunięcia (autor lub admin).

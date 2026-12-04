@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Literal
 from backend.repositories import MembershipRepository, TaskRepository
 from backend.services.recurrence import Schedule
 from backend.services.recurrence_service import HORIZON_DAYS, RecurrenceService
+from backend.services.task_status import display_status
 
 if TYPE_CHECKING:
     from backend.models import Task, User
@@ -169,14 +170,8 @@ class CalendarService:
 
     @staticmethod
     def _saved_entry(task: Task, today: date) -> CalendarEntry:
-        if task.is_done:
-            status: EntryStatus = "done"
-        elif task.assignee_id is None:
-            status = "pool"
-        elif task.due_date < today:
-            status = "overdue"
-        else:
-            status = "open"
+        shown = display_status(task, today)
+        status: EntryStatus = "open" if shown in ("today", "upcoming") else shown
         return CalendarEntry(
             title=task.title,
             icon=task.task_type.icon,

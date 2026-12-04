@@ -5,13 +5,13 @@
 
 {% block content %}
 <div class="container py-5 fm-form-page">
-  <a class="btn btn-ghost mb-4" href="{{ url_for('tasks.index', flat_id=flat.id) }}">
-    <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Zadania
+  <a class="btn btn-ghost mb-4" href="{{ url_for('flats.detail', flat_id=flat.id, _anchor='zadania') }}">
+    <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>{{ flat.name }}
   </a>
   <div class="fm-card p-4 p-md-5">
     <span class="fm-eyebrow">{{ flat.name }}</span>
-    <h1 class="h2 fw-bold mt-2">{{ "Edytuj zadanie" if task else "Dodaj zadanie" }}</h1>
-    <form method="post" novalidate>
+    <h1 class="h2 fw-bold mt-2">{{ ("Edytuj serię" if task.is_template else "Edytuj zadanie") if task else "Dodaj zadanie" }}</h1>
+    <form method="post" novalidate data-fm-task-form>
       {{ form.hidden_tag() }}
       {{ form_field(form.title, icon="bi-card-text", attrs={"maxlength": 100, "autofocus": true}) }}
       {{ form_field(form.description, icon="bi-text-paragraph", attrs={"maxlength": 1000, "rows": 4}) }}
@@ -21,7 +21,7 @@
       {{ form_field(form.assignee_id, icon="bi-person") }}
       {%- if can_rotate %}
       {%- set rotation_errors = form.rotation_member_ids.errors %}
-      <fieldset class="mb-3">
+      <fieldset class="mb-3" data-fm-rotation-fields>
         <legend class="form-label fs-6">{{ form.rotation_member_ids.label.text }}</legend>
         <div class="form-text mb-2">Tylko dla rotacji w zadaniu cyklicznym. Kolejne terminy dostają kolejne osoby w tej kolejności.</div>
         {%- for option in form.rotation_member_ids %}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 
 import pytest
@@ -7,6 +8,14 @@ import pytest
 from backend.core.extensions import db
 from backend.models import Recurrence, Task, TaskStatus, TaskType
 from backend.models.types import utcnow
+
+
+def _list_section(response) -> str:
+    """Lista zadań ze strony mieszkania, bez kalendarza, który też pokazuje tytuły."""
+    assert response.status_code == 200
+    match = re.search(r'<section[^>]*id="zadania".*?</section>', response.get_data(as_text=True), re.DOTALL)
+    assert match is not None
+    return match.group(0)
 
 
 def _task(flat, task_type, author, **fields) -> Task:
@@ -181,10 +190,8 @@ def test_member_can_open_task_list_and_admin_controls_are_visible(
     _task(flat, default_task_types[0], admin)
     login(admin)
 
-    response = client.get(f"/flats/{flat.id}/tasks")
+    html = _list_section(client.get(f"/flats/{flat.id}"))
 
-    assert response.status_code == 200
-    html = response.get_data(as_text=True)
     assert "Odkurzyć salon" in html
     assert "Edytuj" in html
     assert "Usuń" in html
@@ -222,7 +229,7 @@ def test_task_list_filters(
         ),
     }
     login(member)
-    route = f"/flats/{flat.id}/tasks"
+    route = f"/flats/{flat.id}"
 
     for selected_filter, expected_titles in (
         ("mine", {"Moje otwarte", "Zaległe zadanie"}),
@@ -230,26 +237,34 @@ def test_task_list_filters(
         ("overdue", {"Zaległe zadanie"}),
         ("done", {"Zakończone zadanie"}),
     ):
-        response = client.get(route, query_string={"filter": selected_filter})
-        html = response.get_data(as_text=True)
-        assert response.status_code == 200
+        html = _list_section(client.get(route, query_string={"filter": selected_filter}))
         found = [task.title for task in tasks.values() if task.title in html]
         assert set(found) == expected_titles, f"{selected_filter}: {found}"
 
-    all_tasks = client.get(route, query_string={"filter": "all"})
-    all_html = all_tasks.get_data(as_text=True)
-    assert all_tasks.status_code == 200
+    all_html = _list_section(client.get(route, query_string={"filter": "all"}))
     assert all(task.title in all_html for task in tasks.values())
 
 
-def test_task_list_rejects_unknown_filter(client, login, make_user, make_flat) -> None:
+@pytest.mark.parametrize("route", ["/flats/{flat_id}/tasks?filter=unknown", "/flats/{flat_id}?filter=unknown"])
+def test_task_list_rejects_unknown_filter(client, login, make_user, make_flat, route: str) -> None:
     user = make_user()
     flat = make_flat(admin=user)
     login(user)
 
-    response = client.get(f"/flats/{flat.id}/tasks?filter=unknown")
+    assert client.get(route.format(flat_id=flat.id)).status_code == 400
 
-    assert response.status_code == 400
+
+def test_old_task_list_address_leads_to_flat_page(client, login, make_user, make_flat) -> None:
+    user = make_user()
+    flat = make_flat(admin=user)
+    login(user)
+
+    filtered = client.get(f"/flats/{flat.id}/tasks", query_string={"filter": "pool"})
+    everything = client.get(f"/flats/{flat.id}/tasks")
+
+    assert filtered.status_code == 302
+    assert filtered.headers["Location"].endswith(f"/flats/{flat.id}?filter=pool#zadania")
+    assert everything.headers["Location"].endswith(f"/flats/{flat.id}#zadania")
 
 
 @pytest.mark.security
@@ -290,7 +305,7 @@ def test_done_task_cannot_be_edited_or_deleted(
     )
     login(admin)
 
-    listing = client.get(f"/flats/{flat.id}/tasks?filter=done").get_data(as_text=True)
+    listing = _list_section(client.get(f"/flats/{flat.id}?filter=done"))
     assert task.title in listing
     assert "Edytuj" not in listing
 
@@ -333,13 +348,13 @@ def test_member_takes_task_from_pool_and_marks_it_done(
 
     claimed = client.post(f"/flats/{flat.id}/tasks/{task.id}/claim", data={"filter": "pool"})
     assert claimed.status_code == 302
-    assert claimed.headers["Location"].endswith(f"/flats/{flat.id}/tasks?filter=pool")
+    assert claimed.headers["Location"].endswith(f"/flats/{flat.id}?filter=pool#zadania")
     assert "Zadanie jest Twoje." in _flash(client)
     assert task.assignee_id == member.id
 
     done = client.post(f"/flats/{flat.id}/tasks/{task.id}/done", data={"filter": "mine"})
     assert done.status_code == 302
-    assert done.headers["Location"].endswith(f"/flats/{flat.id}/tasks?filter=mine")
+    assert done.headers["Location"].endswith(f"/flats/{flat.id}?filter=mine#zadania")
     assert "Zadanie oznaczone jako wykonane." in _flash(client)
     assert task.status is TaskStatus.DONE
     assert task.done_by_id == member.id
@@ -380,7 +395,7 @@ def test_unknown_filter_in_action_form_falls_back_to_all(
 
     response = client.post(f"/flats/{flat.id}/tasks/{task.id}/claim", data={"filter": "https://evil.example"})
 
-    assert response.headers["Location"].endswith(f"/flats/{flat.id}/tasks")
+    assert response.headers["Location"].endswith(f"/flats/{flat.id}#zadania")
 
 
 def test_admin_assigns_task_to_member(
@@ -531,8 +546,8 @@ def test_admin_creates_rotation_series_and_list_shows_occurrences(
     template = db.session.query(Task).filter(Task.recurrence == Recurrence.WEEKLY).one()
     occurrences = _series_rows(template.id)
     assert [o.assignee_id for o in occurrences] == [member.id, admin.id, member.id, admin.id, member.id]
-    listing = client.get(f"/flats/{flat.id}/tasks").get_data(as_text=True)
-    assert listing.count("Sprzątanie łazienki") == len(occurrences)
+    listing = _list_section(client.get(f"/flats/{flat.id}"))
+    assert listing.count('<div class="fm-task-title">Sprzątanie łazienki</div>') == len(occurrences)
     assert f"/flats/{flat.id}/tasks/{template.id}/edit" in listing
 
 

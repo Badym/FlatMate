@@ -73,9 +73,12 @@ def _task_data(title: str, task_type_id: int, due_date: date, assignee_id: int |
 
 
 def _task_list(client: FlaskClient, flat_id: int, list_filter: str) -> str:
-    response = client.get(f"/flats/{flat_id}/tasks", query_string={"filter": list_filter})
+    """Lista zadań ze strony mieszkania z filtrem (sekcja #zadania, bez kalendarza)."""
+    response = client.get(f"/flats/{flat_id}", query_string={"filter": list_filter})
     assert response.status_code == 200
-    return response.get_data(as_text=True)
+    section = re.search(r'<section[^>]*id="zadania".*?</section>', response.get_data(as_text=True), re.DOTALL)
+    assert section is not None
+    return section.group(0)
 
 
 def test_new_user_registers_logs_in_again_and_updates_profile(client, app_ctx, test_password) -> None:
@@ -232,18 +235,20 @@ def test_roommate_takes_task_from_pool_and_marks_it_done(
         ),
     )
     task = db.session.query(Task).one()
-    assert "Kupić środki czystości" in _task_list(roommate, flat_id, "pool")
+    pool_list = _task_list(roommate, flat_id, "pool")
+    assert "Kupić środki czystości" in pool_list
 
-    taken = roommate.post(
-        f"/flats/{flat_id}/tasks/{task.id}/claim", data={"filter": "pool"}, follow_redirects=True
-    )
+    claim_button = re.search(rf'action="(/flats/{flat_id}/tasks/{task.id}/claim)"', pool_list)
+    assert claim_button is not None
+    taken = roommate.post(claim_button.group(1), data={"filter": "pool"}, follow_redirects=True)
     assert "Zadanie jest Twoje." in taken.get_data(as_text=True)
-    assert "Kupić środki czystości" in _task_list(roommate, flat_id, "mine")
+    my_list = _task_list(roommate, flat_id, "mine")
+    assert "Kupić środki czystości" in my_list
     assert "Kupić środki czystości" not in _task_list(admin, flat_id, "pool")
 
-    finished = roommate.post(
-        f"/flats/{flat_id}/tasks/{task.id}/done", data={"filter": "done"}, follow_redirects=True
-    )
+    done_button = re.search(rf'action="(/flats/{flat_id}/tasks/{task.id}/done)"', my_list)
+    assert done_button is not None
+    finished = roommate.post(done_button.group(1), data={"filter": "done"}, follow_redirects=True)
     assert "Zadanie oznaczone jako wykonane." in finished.get_data(as_text=True)
     assert "Kupić środki czystości" in _task_list(admin, flat_id, "done")
     assert "Kupić środki czystości" not in _task_list(roommate, flat_id, "mine")

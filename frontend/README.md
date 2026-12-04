@@ -58,6 +58,8 @@ Komponenty korzystające z kontekstu żądania (`config`, `request`, `current_us
 | `avatar()`, `avatar_stack()` | components/avatar.html | components/avatar.css | – |
 | `badge()`, `status_badge()`, `mode_badge()` | components/badge.html | components/badge.css | – |
 | `task_item()` | components/task_item.html | components/task-item.css | – |
+| `calendar_month()` | components/calendar_month.html | components/calendar.css | – |
+| `task_filters()` | components/task_filters.html | components/button.css (`.fm-segmented`) | – |
 | `stat_card()` | components/stat_card.html | components/card.css | – |
 | `empty_state()` | components/empty_state.html | components/empty-state.css | – |
 | `user_menu()` | components/user_menu.html | components/user-menu.css | Bootstrap dropdown |
@@ -65,7 +67,9 @@ Komponenty korzystające z kontekstu żądania (`config`, `request`, `current_us
 
 `avatar` przyjmuje obiekt `User` albo słownik z tymi samymi polami (`display_name`, `initials`, `color_index`, `avatar_filename`), więc ten sam komponent obsługuje prawdziwe ekrany i makiety z `backend/demo_data.py`.
 
-Filtr `plural` odmienia słowa po liczebniku: `{{ n }} {{ n|plural("zadanie", "zadania", "zadań") }}`.
+Filtr `plural` odmienia słowa po liczebniku: `{{ n }} {{ n|plural("zadanie", "zadania", "zadań") }}`. Filtr `due_label` skraca termin (`{{ task.due_date|due_label(today) }}` → „Dziś”, „Jutro”, „Pt, 11 gru”), a funkcja `task_status(task, today)` zwraca stan zadania dla `task_item` (dziś, zaległe, pula, zaplanowane, wykonane), ten sam co w kalendarzu.
+
+Przyciski akcji zadania (formularze „Biorę”, „Wykonane”, edycja) przekazuje się do `task_item` blokiem `call`. Formularz zadania korzysta z modułu `js/components/task-form.js` (`data-fm-task-form`): lista osób do rotacji jest widoczna tylko dla serii z rotacją.
 
 Wszystkie komponenty na przykładowych danych są w bibliotece pod `/_ui/` (tylko tryb deweloperski).
 

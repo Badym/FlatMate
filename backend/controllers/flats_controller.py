@@ -31,9 +31,25 @@ from backend.services.flat_service import (
     LastAdminMustDelete,
     MembershipNotFound,
 )
+from backend.services.task_service import InvalidTaskFilter, TaskService
 
 bp = Blueprint("flats", __name__, url_prefix="/flats")
 join_bp = Blueprint("join", __name__)
+
+TASK_LIST_FILTERS = (
+    ("all", "Wszystkie"),
+    ("mine", "Moje"),
+    ("pool", "Pula"),
+    ("overdue", "Zaległe"),
+    ("done", "Wykonane"),
+)
+TASK_LIST_EMPTY_STATES = {
+    "all": ("Brak zadań", "Dodaj zadanie, aby zaplanować obowiązki w mieszkaniu."),
+    "mine": ("Nie masz przypisanych zadań", "Przypisane do Ciebie otwarte zadania pojawią się tutaj."),
+    "pool": ("Pula zadań jest pusta", "Nie ma teraz otwartych zadań do wzięcia."),
+    "overdue": ("Brak zaległych zadań", "Nikt nie ma otwartych zadań po terminie."),
+    "done": ("Brak wykonanych zadań", "Wykonane zadania pojawią się tutaj."),
+}
 
 
 @bp.get("")
@@ -59,20 +75,34 @@ def create() -> str:
 @bp.get("/<int:flat_id>")
 @flat_member_required
 def detail(flat_id: int) -> str:
-    """Strona mieszkania: kalendarz miesiąca (``?month=RRRR-MM``) i współlokatorzy."""
+    """Strona mieszkania: liczniki, kalendarz miesiąca (``?month=RRRR-MM``) i lista zadań (``?filter=``)."""
     today = clock.today()
+    list_filter = http_request.args.get("filter", "all")
     try:
         month = parse_month(http_request.args.get("month"), today)
     except InvalidMonth:
         abort(400)
-    members = FlatService().list_members(flat_id)
+    task_service = TaskService()
+    try:
+        tasks = task_service.list_tasks(flat_id, current_user.id, list_filter, today)
+    except InvalidTaskFilter:
+        abort(400)
+    empty_title, empty_text = TASK_LIST_EMPTY_STATES[list_filter]
     return render_template(
         "pages/flats/detail.html",
         flat=g.flat,
-        members=members,
+        members=FlatService().list_members(flat_id),
         membership=g.membership,
+        today=today,
         calendar=CalendarService().month(flat_id, month, today),
-        leave_form=EmptyActionForm(),
+        # Miesiąc w linkach i formularzach tylko, gdy wybrano inny niż bieżący.
+        month_key=month.key if http_request.args.get("month") else None,
+        summary=task_service.summary(flat_id, current_user.id, today),
+        tasks=tasks,
+        list_filter=list_filter,
+        filter_options=TASK_LIST_FILTERS,
+        empty_title=empty_title,
+        empty_text=empty_text,
     )
 
 

@@ -14,3 +14,89 @@
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+
+/* Strona mieszkania (pages/flats/detail.html). */
+
+.fm-stat-link {
+  display: block;
+  height: 100%;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--fm-radius-sm);
+}
+
+.fm-stat-link .fm-stat {
+  height: 100%;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.fm-stat-link:hover .fm-stat {
+  border-color: rgba(var(--fm-primary-rgb), 0.3);
+  box-shadow: var(--fm-shadow-sm);
+}
+
+.fm-stat-link:focus-visible {
+  outline: none;
+  box-shadow: var(--fm-ring);
+}
+
+.fm-collapsible > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.fm-collapsible > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fm-collapsible > summary:focus-visible {
+  outline: none;
+  border-radius: var(--fm-radius-sm);
+  box-shadow: var(--fm-ring);
+}
+
+.fm-collapsible-icon {
+  margin-left: auto;
+  transition: transform 0.15s ease;
+}
+
+.fm-collapsible[open] .fm-collapsible-icon {
+  transform: rotate(180deg);
+}
+
+/* Wąska kolumna listy: przyciski zadania schodzą pod tytuł, gdy brakuje miejsca. */
+.fm-flat-tasks .fm-task {
+  flex-wrap: wrap;
+}
+
+.fm-flat-tasks .fm-task-body {
+  flex: 1 1 9rem;
+}
+
+@media (min-width: 1200px) {
+  .fm-flat-tasks .fm-task-list {
+    max-height: 44rem;
+    overflow-y: auto;
+  }
+}
+
+/* Telefon: trzy liczniki w jednym rzędzie, ikona nad etykietą. */
+@media (max-width: 575.98px) {
+  .fm-stat-link .fm-stat {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 0.75rem;
+  }
+
+  .fm-stat-link .fm-stat-label {
+    font-size: 0.72rem;
+  }
+
+  .fm-stat-link .fm-stat-value {
+    font-size: 1.35rem;
+  }
+}

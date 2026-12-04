@@ -1,7 +1,10 @@
 {#-
   Wiersz zadania na liście. Style: css/components/task-item.css
   task: {title, icon, due, status, mode, assignee}
+    status: today | overdue | pool | upcoming | done; mode: rotation | fixed | pool | once
   interactive=False: makieta bez elementów fokusowalnych (np. w hero strony głównej).
+  Prawdziwe akcje (formularze „Biorę”, „Wykonane”, edycja) przekazuje się blokiem call:
+    {% call task_item(view) %}<form …>…</form>{% endcall %}
 -#}
 {% from "components/avatar.html" import avatar %}
 {% from "components/badge.html" import status_badge, MODE_LABELS %}
@@ -17,9 +20,12 @@
       <span><i class="bi {{ mode_icon }}" aria-hidden="true"></i>{{ mode_label }}</span>
     </div>
   </div>
-  <div class="d-flex align-items-center gap-2">
+  <div class="fm-task-side">
     <span class="d-none d-sm-inline-flex">{{ status_badge(task.status) }}</span>
-    {%- if task.status == "pool" %}
+    {%- if caller %}
+      {%- if task.assignee %}{{ avatar(task.assignee, "sm") }}{% endif %}
+      {{ caller() }}
+    {%- elif task.status == "pool" %}
       {%- if interactive %}
       <button type="button" class="btn btn-soft btn-sm"><i class="bi bi-hand-index-thumb" aria-hidden="true"></i>Biorę</button>
       {%- else %}

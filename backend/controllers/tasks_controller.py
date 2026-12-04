@@ -9,15 +9,14 @@ from flask_login import current_user
 from werkzeug.wrappers import Response
 
 from backend.core import clock
-from backend.forms.flat_forms import EmptyActionForm
 from backend.forms.task_forms import POOL_CHOICE, ROTATION_CHOICE, AssignTaskForm, TaskForm
 from backend.models import AssignmentMode, Recurrence, Task
 from backend.security.access import flat_admin_required, flat_member_required
+from backend.services.calendar_service import InvalidMonth, parse_month
 from backend.services.recurrence_service import RecurrenceService
 from backend.services.task_service import (
     ASSIGNEE_NOT_MEMBER_MESSAGE,
     InvalidTaskData,
-    InvalidTaskFilter,
     TaskAlreadyClaimed,
     TaskAlreadyDone,
     TaskNotAssigned,
@@ -173,44 +172,12 @@ def _add_task_error(form: TaskForm, error: InvalidTaskData) -> None:
 
 @bp.get("")
 @flat_member_required
-def index(flat_id: int) -> str:
+def index(flat_id: int) -> Response:
+    """Dawny adres listy: lista zadań jest teraz na stronie mieszkania."""
     list_filter = request.args.get("filter", "all")
-    service = _service()
-    today = clock.today()
-    try:
-        tasks = service.list_tasks(flat_id, current_user.id, list_filter, today)
-    except InvalidTaskFilter:
+    if list_filter not in TaskService.LIST_FILTERS:
         abort(400)
-    return render_template(
-        "pages/tasks/index.html",
-        flat=g.flat,
-        membership=g.membership,
-        tasks=tasks,
-        list_filter=list_filter,
-        today=today,
-        empty_title={
-            "all": "Brak zadań",
-            "mine": "Nie masz przypisanych zadań",
-            "pool": "Pula zadań jest pusta",
-            "overdue": "Brak zaległych zadań",
-            "done": "Brak wykonanych zadań",
-        }[list_filter],
-        empty_text={
-            "all": "Dodaj zadanie, aby zaplanować obowiązki w mieszkaniu.",
-            "mine": "Przypisane do Ciebie otwarte zadania pojawią się tutaj.",
-            "pool": "Nie ma teraz otwartych zadań do wzięcia.",
-            "overdue": "Nie masz otwartych zadań po terminie.",
-            "done": "Wykonane zadania pojawią się tutaj.",
-        }[list_filter],
-        filter_options=(
-            ("all", "Wszystkie"),
-            ("mine", "Moje"),
-            ("pool", "Pula"),
-            ("overdue", "Zaległe"),
-            ("done", "Wykonane"),
-        ),
-        action_form=EmptyActionForm(),
-    )
+    return redirect(flat_page_url(flat_id, list_filter=list_filter))
 
 
 @bp.route("/new", methods=["GET", "POST"])
@@ -226,7 +193,7 @@ def create(flat_id: int) -> str | Response:
             _add_task_error(form, exc)
         else:
             flash(message, "success")
-            return redirect(url_for("tasks.index", flat_id=flat_id))
+            return redirect(flat_page_url(flat_id))
     return _render_form(flat_id, form)
 
 
@@ -242,7 +209,7 @@ def edit(flat_id: int, task_id: int) -> str | Response:
         abort(403)
     except TaskAlreadyDone:
         flash(TASK_DONE_MESSAGE, "warning")
-        return redirect(url_for("tasks.index", flat_id=flat_id))
+        return redirect(flat_page_url(flat_id))
 
     form = TaskForm(obj=task)
     _prepare_form(form, flat_id)
@@ -257,12 +224,12 @@ def edit(flat_id: int, task_id: int) -> str | Response:
             abort(403)
         except TaskAlreadyDone:
             flash(TASK_DONE_MESSAGE, "warning")
-            return redirect(url_for("tasks.index", flat_id=flat_id))
+            return redirect(flat_page_url(flat_id))
         except InvalidTaskData as exc:
             _add_task_error(form, exc)
         else:
             flash(message, "success")
-            return redirect(url_for("tasks.index", flat_id=flat_id))
+            return redirect(flat_page_url(flat_id))
     return _render_form(flat_id, form, task=task)
 
 
@@ -286,9 +253,9 @@ def delete(flat_id: int, task_id: int) -> Response:
         abort(403)
     except TaskAlreadyDone:
         flash(TASK_DONE_MESSAGE, "warning")
-        return redirect(url_for("tasks.index", flat_id=flat_id))
+        return redirect(flat_page_url(flat_id))
     flash(message, "info")
-    return redirect(url_for("tasks.index", flat_id=flat_id))
+    return redirect(flat_page_url(flat_id))
 
 
 @bp.post("/<int:task_id>/claim")
@@ -358,9 +325,30 @@ def assign(flat_id: int, task_id: int) -> Response:
     return _back_to_list(flat_id)
 
 
+def flat_page_url(flat_id: int, *, list_filter: str | None = None, month: str | None = None) -> str:
+    """Adres listy zadań na stronie mieszkania; pomija filtr „wszystkie” i bieżący miesiąc."""
+    params: dict[str, str] = {}
+    if month:
+        params["month"] = month
+    if list_filter and list_filter != "all":
+        params["filter"] = list_filter
+    return url_for("flats.detail", flat_id=flat_id, _anchor="zadania", **params)
+
+
 def _back_to_list(flat_id: int) -> Response:
-    """Powrót na listę zadań z filtrem z formularza; nieznana wartość daje wszystkie zadania."""
+    """Powrót po akcji z zachowaniem filtra i miesiąca z formularza.
+
+    Wartości z formularza są sprawdzane jak parametry adresu: nieznany filtr i zły
+    albo zbyt odległy miesiąc są pomijane, więc nie trafiają do przekierowania.
+    """
     list_filter = request.form.get("filter", "all")
-    if list_filter == "all" or list_filter not in TaskService.LIST_FILTERS:
-        return redirect(url_for("tasks.index", flat_id=flat_id))
-    return redirect(url_for("tasks.index", flat_id=flat_id, filter=list_filter))
+    if list_filter not in TaskService.LIST_FILTERS:
+        list_filter = "all"
+    month_key = None
+    raw_month = request.form.get("month")
+    if raw_month:
+        try:
+            month_key = parse_month(raw_month, clock.today()).key
+        except InvalidMonth:
+            month_key = None
+    return redirect(flat_page_url(flat_id, list_filter=list_filter, month=month_key))

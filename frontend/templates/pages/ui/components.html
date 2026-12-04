@@ -6,12 +6,15 @@
 {% from "components/flash_messages.html" import flash %}
 {% from "components/stat_card.html" import stat_card %}
 {% from "components/task_item.html" import task_item %}
+{% from "components/calendar_month.html" import calendar_month %}
+{% from "components/task_filters.html" import task_filters %}
 
 {% block title %}Komponenty · FlatMate{% endblock %}
 
 {% set sections = [
   ("pulpit", "Pulpit mieszkania"),
   ("kalendarz", "Kalendarz"),
+  ("miesiac", "Kalendarz miesiąca"),
   ("kolory", "Kolory użytkowników"),
   ("przyciski", "Przyciski"),
   ("odznaki", "Odznaki"),
@@ -102,6 +105,16 @@
             </div>
           </div>
         </div>
+      </section>
+
+      <section class="fm-ui-section" id="miesiac">
+        <h2 class="fm-ui-title">Kalendarz miesiąca</h2>
+        <p class="text-body-secondary">Strona mieszkania. Kolor to osoba, przerywana ramka to termin planowany (seria poza horyzontem zapisu), przekreślenie to zadanie wykonane, czerwona ramka to zaległe. Na telefonie zostają tylko dni z zadaniami.</p>
+        <div class="fm-card p-3 p-md-4 mb-3">
+          {{ calendar_month(month, 0, "all") }}
+        </div>
+        <h3 class="h6 fw-bold">Filtry listy zadań</h3>
+        {{ task_filters(filter_options, "mine", 0) }}
       </section>
 
       <section class="fm-ui-section" id="kolory">
