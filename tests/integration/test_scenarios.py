@@ -292,3 +292,34 @@ def test_weekly_rotation_hands_the_task_to_the_next_person(
     assert occurrences[0].status is TaskStatus.DONE
     assert occurrences[1].assignee_id == ola
     assert occurrences[2].assignee_id == kuba
+
+
+def test_flat_page_calendar_shows_tasks_and_leads_to_next_month(
+    client, app_ctx, default_task_types, test_password
+) -> None:
+    _register(client, "Ola", "ola@example.com", test_password)
+    flat_id = _create_flat(client, "Mieszkanie")
+    client.post(
+        f"/flats/{flat_id}/tasks/new",
+        data=_task_data("Podlać kwiaty", default_task_types[0].id, date.today(), _user_id("ola@example.com")),
+    )
+    client.post(
+        f"/flats/{flat_id}/tasks/new",
+        data={
+            "title": "Wynieść śmieci",
+            "task_type_id": str(default_task_types[0].id),
+            "due_date": date.today().isoformat(),
+            "recurrence": "weekly",
+            "assignee_id": "pool",
+        },
+    )
+
+    page = client.get(f"/flats/{flat_id}").get_data(as_text=True)
+    assert "Podlać kwiaty" in page
+    assert "Wynieść śmieci" in page
+
+    next_link = re.search(r'href="([^"]*\?month=\d{4}-\d{2})"[^>]*aria-label="Następny miesiąc"', page)
+    assert next_link is not None
+    next_page = client.get(next_link.group(1).replace("&amp;", "&"))
+    assert next_page.status_code == 200
+    assert "Wynieść śmieci" in next_page.get_data(as_text=True)

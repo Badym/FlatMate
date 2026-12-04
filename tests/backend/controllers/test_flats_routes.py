@@ -415,3 +415,66 @@ def test_join_page_shows_request_form_and_status(client, login, make_user, make_
     after = client.get("/join/page-token").get_data(as_text=True)
     assert "Twoja prośba oczekuje na akceptację administratora." in after
     assert "Poproś o dołączenie" not in after
+
+
+def test_flat_page_shows_calendar_of_current_month(client, login, make_user, make_flat, default_task_types) -> None:
+    from backend.services.calendar_service import MonthRef
+
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    today = date.today()
+    db.session.add(
+        Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin,
+            title="Podlać kwiaty", due_date=today, assignee_id=admin.id,
+        )
+    )
+    db.session.commit()
+    login(admin)
+
+    html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+
+    current = MonthRef(today.year, today.month)
+    assert current.label in html
+    assert "Podlać kwiaty" in html
+    assert f"?month={current.shift(1).key}" in html
+    assert f"?month={current.shift(-1).key}" in html
+
+
+def test_flat_page_shows_planned_series_in_later_month(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    from backend.services.calendar_service import MonthRef
+
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+    client.post(
+        f"/flats/{flat.id}/tasks/new",
+        data={
+            "title": "Sprzątanie łazienki",
+            "task_type_id": str(default_task_types[0].id),
+            "due_date": date.today().isoformat(),
+            "recurrence": "weekly",
+            "assignee_id": "pool",
+        },
+    )
+    later = MonthRef(date.today().year, date.today().month).shift(2)
+
+    response = client.get(f"/flats/{flat.id}?month={later.key}")
+
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert later.label in html
+    assert "Sprzątanie łazienki" in html
+    assert "planowane" in html
+
+
+@pytest.mark.security
+@pytest.mark.parametrize("month", ["2026-13", "grudzien", "9999-01", "2026-12-01"])
+def test_flat_page_rejects_invalid_or_distant_month(client, login, make_user, make_flat, month: str) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+
+    assert client.get(f"/flats/{flat.id}", query_string={"month": month}).status_code == 400

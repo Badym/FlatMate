@@ -27,6 +27,55 @@
     </div>
   </header>
 
+  {#- Prosty widok kalendarza; docelowy komponent i style dochodzą w fazie 4 planu. -#}
+  <section class="fm-card p-4 p-md-5 mb-4" aria-labelledby="flat-calendar-title">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <h2 class="h4 fw-bold mb-0" id="flat-calendar-title">{{ calendar.month.label }}</h2>
+      <nav class="d-flex gap-2" aria-label="Nawigacja kalendarza">
+        {%- if calendar.previous %}
+        <a class="btn btn-sm btn-neutral" href="{{ url_for('flats.detail', flat_id=flat.id, month=calendar.previous.key) }}" aria-label="Poprzedni miesiąc">
+          <i class="bi bi-chevron-left" aria-hidden="true"></i>
+        </a>
+        {%- endif %}
+        <a class="btn btn-sm btn-neutral" href="{{ url_for('flats.detail', flat_id=flat.id) }}">Dziś</a>
+        {%- if calendar.next %}
+        <a class="btn btn-sm btn-neutral" href="{{ url_for('flats.detail', flat_id=flat.id, month=calendar.next.key) }}" aria-label="Następny miesiąc">
+          <i class="bi bi-chevron-right" aria-hidden="true"></i>
+        </a>
+        {%- endif %}
+      </nav>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-bordered mb-0">
+        <thead>
+          <tr>
+            {%- for name in calendar.weekday_names %}
+            <th scope="col" class="text-center small">{{ name }}</th>
+            {%- endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {%- for week in calendar.weeks %}
+          <tr>
+            {%- for day in week %}
+            <td class="{{ 'text-body-secondary' if not day.in_month }}{{ ' table-active' if day.is_today }}">
+              <div class="small fw-semibold">{{ day.day.day }}</div>
+              {%- for entry in day.entries %}
+              <div class="small">
+                <i class="bi {{ entry.icon }}" aria-hidden="true"></i>
+                {{ entry.title }}
+                {%- if entry.planned %}<span class="visually-hidden"> (planowane)</span>{% endif %}
+              </div>
+              {%- endfor %}
+            </td>
+            {%- endfor %}
+          </tr>
+          {%- endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
   <section class="fm-card p-4 p-md-5 mb-4" aria-labelledby="flat-members-title">
     <div class="d-flex justify-content-between align-items-center gap-3 mb-3">
       <h2 class="h4 fw-bold mb-0" id="flat-members-title">Współlokatorzy</h2>

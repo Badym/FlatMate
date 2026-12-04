@@ -49,6 +49,21 @@ class TaskRepository(FlatScopedRepository[Task]):
         statement = statement.order_by(Task.due_date, Task.id)
         return list(self._session.scalars(statement))
 
+    def list_between(self, flat_id: int, first_day: date, last_day: date) -> list[Task]:
+        """Zadania do zrobienia z terminem w przedziale ``[first_day, last_day]`` (kalendarz)."""
+        statement = (
+            self._select()
+            .options(joinedload(Task.task_type), joinedload(Task.assignee))
+            .where(
+                Task.flat_id == flat_id,
+                IS_TASK_TO_DO,
+                Task.due_date >= first_day,
+                Task.due_date <= last_day,
+            )
+            .order_by(Task.due_date, Task.id)
+        )
+        return list(self._session.scalars(statement))
+
     def count_open(self, flat_id: int) -> int:
         """Niewykonane zadania do zrobienia (bez szablonów serii, które same nie są zadaniami)."""
         statement = select(func.count()).select_from(Task).where(

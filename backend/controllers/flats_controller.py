@@ -11,12 +11,16 @@ from flask import (
     render_template,
     url_for,
 )
+# Pod inną nazwą: funkcja widoku join.request zasłania nazwę ``request`` w tym module.
+from flask import request as http_request
 from flask_login import current_user, login_required
 
 from backend.audit import audit_event
+from backend.core import clock
 from backend.forms.flat_forms import DeleteFlatForm, EmptyActionForm, FlatForm
 from backend.models import MembershipStatus
 from backend.security.access import flat_admin_required, flat_member_required
+from backend.services.calendar_service import CalendarService, InvalidMonth, parse_month
 from backend.services.flat_service import (
     AdminTransferRequired,
     FlatAccessDenied,
@@ -55,12 +59,19 @@ def create() -> str:
 @bp.get("/<int:flat_id>")
 @flat_member_required
 def detail(flat_id: int) -> str:
+    """Strona mieszkania: kalendarz miesiąca (``?month=RRRR-MM``) i współlokatorzy."""
+    today = clock.today()
+    try:
+        month = parse_month(http_request.args.get("month"), today)
+    except InvalidMonth:
+        abort(400)
     members = FlatService().list_members(flat_id)
     return render_template(
         "pages/flats/detail.html",
         flat=g.flat,
         members=members,
         membership=g.membership,
+        calendar=CalendarService().month(flat_id, month, today),
         leave_form=EmptyActionForm(),
     )
 
