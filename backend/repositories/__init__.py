@@ -9,6 +9,7 @@ from backend.repositories.base_repository import FlatScopedRepository, Repositor
 from backend.repositories.flat_repository import FlatRepository
 from backend.repositories.invite_repository import InviteRepository
 from backend.repositories.membership_repository import MembershipRepository
+from backend.repositories.rotation_repository import RotationRepository
 from backend.repositories.task_repository import TaskRepository
 from backend.repositories.task_type_repository import TaskTypeRepository
 from backend.repositories.user_repository import UserRepository
@@ -19,6 +20,7 @@ __all__ = [
     "InviteRepository",
     "MembershipRepository",
     "Repository",
+    "RotationRepository",
     "TaskRepository",
     "TaskTypeRepository",
     "UserRepository",

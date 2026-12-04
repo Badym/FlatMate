@@ -488,3 +488,154 @@ def test_done_task_cannot_be_taken_or_reassigned(
     client.post(f"/flats/{flat.id}/tasks/{task.id}/assign", data={"assignee_id": str(member.id)})
     assert "To zadanie jest już wykonane." in _flash(client)
     assert task.assignee_id == admin.id
+
+
+def _series_form(task_type_id: int, **fields) -> dict:
+    data = {
+        "title": "Sprzątanie łazienki",
+        "description": "",
+        "task_type_id": str(task_type_id),
+        "due_date": date.today().isoformat(),
+        "recurrence": "weekly",
+        "assignee_id": "rotation",
+    }
+    data.update(fields)
+    return data
+
+
+def _series_rows(template_id: int) -> list[Task]:
+    db.session.expire_all()
+    return (
+        db.session.query(Task)
+        .filter(Task.parent_task_id == template_id)
+        .order_by(Task.occurrence_index)
+        .all()
+    )
+
+
+def test_admin_creates_rotation_series_and_list_shows_occurrences(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    login(admin)
+
+    response = client.post(
+        f"/flats/{flat.id}/tasks/new",
+        data=_series_form(default_task_types[0].id, rotation_member_ids=[str(member.id), str(admin.id)]),
+    )
+
+    assert response.status_code == 302
+    assert "Dodano serię zadań." in _flash(client)
+    template = db.session.query(Task).filter(Task.recurrence == Recurrence.WEEKLY).one()
+    occurrences = _series_rows(template.id)
+    assert [o.assignee_id for o in occurrences] == [member.id, admin.id, member.id, admin.id, member.id]
+    listing = client.get(f"/flats/{flat.id}/tasks").get_data(as_text=True)
+    assert listing.count("Sprzątanie łazienki") == len(occurrences)
+    assert f"/flats/{flat.id}/tasks/{template.id}/edit" in listing
+
+
+@pytest.mark.security
+def test_member_cannot_create_rotation_series(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    login(member)
+
+    response = client.post(
+        f"/flats/{flat.id}/tasks/new",
+        data=_series_form(default_task_types[0].id, rotation_member_ids=[str(member.id), str(admin.id)]),
+    )
+
+    assert response.status_code == 200
+    assert db.session.query(Task).count() == 0
+
+
+def test_series_is_edited_and_deleted_through_its_template(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+    client.post(
+        f"/flats/{flat.id}/tasks/new",
+        data=_series_form(default_task_types[0].id, assignee_id="pool", recurrence="daily"),
+    )
+    _flash(client)
+    template = db.session.query(Task).filter(Task.recurrence == Recurrence.DAILY).one()
+    template_id = template.id
+
+    edit_page = client.get(f"/flats/{flat.id}/tasks/{template_id}/edit")
+    assert edit_page.status_code == 200
+    assert 'selected value="daily"' in edit_page.get_data(as_text=True)
+
+    edited = client.post(
+        f"/flats/{flat.id}/tasks/{template_id}/edit",
+        data=_series_form(default_task_types[0].id, title="Wynieść śmieci", assignee_id="pool", recurrence="daily"),
+    )
+    assert edited.status_code == 302
+    assert "Zapisano zmiany w serii." in _flash(client)
+    assert {o.title for o in _series_rows(template_id)} == {"Wynieść śmieci"}
+
+    deleted = client.post(f"/flats/{flat.id}/tasks/{template_id}/delete")
+    assert deleted.status_code == 302
+    assert "Usunięto serię." in _flash(client)
+    assert db.session.query(Task).count() == 0
+
+
+@pytest.mark.security
+def test_single_occurrence_cannot_be_edited_or_deleted(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+    client.post(f"/flats/{flat.id}/tasks/new", data=_series_form(default_task_types[0].id, assignee_id="pool"))
+    template = db.session.query(Task).filter(Task.recurrence == Recurrence.WEEKLY).one()
+    occurrence = _series_rows(template.id)[0]
+
+    assert client.get(f"/flats/{flat.id}/tasks/{occurrence.id}/edit").status_code == 404
+    assert client.post(f"/flats/{flat.id}/tasks/{occurrence.id}/delete").status_code == 404
+    assert db.session.get(Task, occurrence.id) is not None
+
+
+def test_occurrence_from_pool_series_is_taken_and_marked_done(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    login(admin)
+    client.post(f"/flats/{flat.id}/tasks/new", data=_series_form(default_task_types[0].id, assignee_id="pool"))
+    template = db.session.query(Task).filter(Task.recurrence == Recurrence.WEEKLY).one()
+    occurrence_id = _series_rows(template.id)[0].id
+    login(member)
+
+    client.post(f"/flats/{flat.id}/tasks/{occurrence_id}/claim")
+    client.post(f"/flats/{flat.id}/tasks/{occurrence_id}/done")
+
+    occurrence = db.session.get(Task, occurrence_id)
+    assert (occurrence.assignee_id, occurrence.status, occurrence.done_by_id) == (
+        member.id, TaskStatus.DONE, member.id,
+    )
+
+
+def test_one_off_task_and_series_keep_their_kind_when_edited(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    task = _task(flat, default_task_types[0], admin, assignee_id=None)
+    login(admin)
+
+    response = client.post(
+        f"/flats/{flat.id}/tasks/{task.id}/edit",
+        data=_series_form(default_task_types[0].id, title="Nowa nazwa", assignee_id="pool"),
+    )
+
+    assert response.status_code == 200
+    assert "Zadania jednorazowego nie można zmienić w serię." in response.get_data(as_text=True)
+    assert task.title == "Odkurzyć salon"

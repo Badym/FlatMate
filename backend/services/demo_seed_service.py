@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import timedelta
 
 from sqlalchemy import select
 
+from backend.core import clock
 from backend.core.extensions import db
 from backend.models import (
     AssignmentMode,
@@ -109,7 +110,7 @@ class DemoSeedService:
     def _create_tasks(self, flat: Flat, users: dict[str, User]) -> None:
         types = {task_type.name: task_type for task_type in self._task_types.list_available(flat.id)}
         admin = users[DEMO_USERS[0][1]]
-        today = date.today()
+        today = clock.today()
         for title, type_name, login, due_offset, done in DEMO_TASKS:
             task_type = types[type_name]
             assignee = users[login] if login else None

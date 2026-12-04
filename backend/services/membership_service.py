@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import date
+
+from backend.core import clock
 from backend.repositories import MembershipRepository, TaskRepository
 
 
@@ -22,11 +25,15 @@ class MembershipService:
         """Opcje pola wyboru osoby: wyłącznie aktywni członkowie tego mieszkania."""
         return [(m.user_id, m.user.display_name) for m in self._memberships.list_active(flat_id)]
 
-    def release_member_tasks(self, flat_id: int, user_id: int) -> int:
-        """Niewykonane zadania odchodzącej osoby wracają do puli (D-10, sekcja 3.2 planu).
+    def release_member_tasks(self, flat_id: int, user_id: int, today: date | None = None) -> int:
+        """Odchodząca osoba znika z serii, a jej niewykonane zadania wracają do puli (D-10, sekcja 3.2).
 
-        Wywołuje to usunięcie członka i opuszczenie mieszkania (etap 5) w swojej
-        transakcji, więc metoda nie zatwierdza zmian. Etap 7 dopisze rotację:
-        usunięcie z ``rotation_members`` i przeliczenie przyszłych wystąpień serii.
+        Wywołuje to usunięcie członka i opuszczenie mieszkania w swojej transakcji,
+        więc metoda nie zatwierdza zmian. Zwraca liczbę zadań oddanych do puli.
         """
+        from backend.services.recurrence_service import RecurrenceService
+
+        RecurrenceService(tasks=self._tasks, memberships=self._memberships).remove_member_from_series(
+            flat_id, user_id, today or clock.today()
+        )
         return self._tasks.unassign_open_tasks(flat_id, user_id)

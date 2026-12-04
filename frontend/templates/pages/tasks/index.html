@@ -11,7 +11,7 @@
   <header class="fm-page-header">
     <div>
       <span class="fm-eyebrow">Mieszkanie</span>
-      <h1 class="fm-page-title">Zadania jednorazowe</h1>
+      <h1 class="fm-page-title">Zadania</h1>
     </div>
     <a class="btn btn-primary" href="{{ url_for('tasks.create', flat_id=flat.id) }}">
       <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Dodaj zadanie
@@ -54,7 +54,13 @@
             </span>
           </div>
         </div>
-        {% if not task.is_done and (membership.is_admin or task.created_by_id == current_user.id) %}
+        {% if task.is_occurrence %}
+        {%- if not task.is_done and (membership.is_admin or task.parent.created_by_id == current_user.id) %}
+        <a class="btn btn-sm btn-neutral" href="{{ url_for('tasks.edit', flat_id=flat.id, task_id=task.parent_task_id) }}">
+          <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Edytuj serię
+        </a>
+        {%- endif %}
+        {% elif not task.is_done and (membership.is_admin or task.created_by_id == current_user.id) %}
         <div class="d-flex gap-2">
           <a class="btn btn-sm btn-neutral" href="{{ url_for('tasks.edit', flat_id=flat.id, task_id=task.id) }}">Edytuj</a>
           <form method="post" action="{{ url_for('tasks.delete', flat_id=flat.id, task_id=task.id) }}">

@@ -248,3 +248,47 @@ def test_roommate_takes_task_from_pool_and_marks_it_done(
     assert "Kupić środki czystości" in _task_list(admin, flat_id, "done")
     assert "Kupić środki czystości" not in _task_list(roommate, flat_id, "mine")
     assert (task.status, task.done_by_id) == (TaskStatus.DONE, _user_id("kuba@example.com"))
+
+
+def test_weekly_rotation_hands_the_task_to_the_next_person(
+    app, app_ctx, default_task_types, test_password
+) -> None:
+    admin, roommate = app.test_client(), app.test_client()
+    _register(admin, "Ola", "ola@example.com", test_password)
+    flat_id = _create_flat(admin, "Mieszkanie")
+    invite_link = _invite_link(admin, flat_id)
+    _register(roommate, "Kuba", "kuba@example.com", test_password)
+    roommate.post(invite_link)
+    admin.post(_member_action(admin, flat_id, "approve"))
+    ola, kuba = _user_id("ola@example.com"), _user_id("kuba@example.com")
+
+    created = admin.post(
+        f"/flats/{flat_id}/tasks/new",
+        data={
+            "title": "Sprzątanie łazienki",
+            "task_type_id": str(default_task_types[0].id),
+            "due_date": date.today().isoformat(),
+            "recurrence": "weekly",
+            "assignee_id": "rotation",
+            "rotation_member_ids": [str(kuba), str(ola)],
+        },
+        follow_redirects=True,
+    )
+    assert "Dodano serię zadań." in created.get_data(as_text=True)
+    occurrences = (
+        db.session.query(Task)
+        .filter(Task.parent_task_id.is_not(None))
+        .order_by(Task.occurrence_index)
+        .all()
+    )
+    assert [o.assignee_id for o in occurrences[:3]] == [kuba, ola, kuba]
+    assert "Sprzątanie łazienki" in _task_list(roommate, flat_id, "mine")
+    assert "Sprzątanie łazienki" in _task_list(admin, flat_id, "mine")
+
+    roommate.post(f"/flats/{flat_id}/tasks/{occurrences[0].id}/done")
+
+    assert "Sprzątanie łazienki" in _task_list(roommate, flat_id, "done")
+    db.session.expire_all()
+    assert occurrences[0].status is TaskStatus.DONE
+    assert occurrences[1].assignee_id == ola
+    assert occurrences[2].assignee_id == kuba

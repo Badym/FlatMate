@@ -5,29 +5,30 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, func, or_, select, update
-from sqlalchemy.orm import joinedload
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
+from sqlalchemy.orm import joinedload, selectinload
 
 from backend.models import Recurrence, Task, TaskStatus
 from backend.repositories.base_repository import FlatScopedRepository
 
 TaskListFilter = Literal["all", "mine", "pool", "overdue", "done"]
 
+# Zadanie do zrobienia: jednorazowe albo wystąpienie serii, nigdy szablon serii.
+IS_TASK_TO_DO = or_(Task.parent_task_id.is_not(None), Task.recurrence == Recurrence.NONE)
+
 
 class TaskRepository(FlatScopedRepository[Task]):
     model = Task
 
-    def list_one_off(
-        self, flat_id: int, list_filter: TaskListFilter, user_id: int
+    def list_tasks(
+        self, flat_id: int, list_filter: TaskListFilter, user_id: int, today: date
     ) -> list[Task]:
+        """Zadania jednorazowe i wystąpienia serii z filtrem listy (bez szablonów)."""
         statement = self._select().options(
             joinedload(Task.task_type),
             joinedload(Task.assignee),
-        ).where(
-            Task.flat_id == flat_id,
-            Task.parent_task_id.is_(None),
-            Task.recurrence == Recurrence.NONE,
-        )
+            joinedload(Task.parent),
+        ).where(Task.flat_id == flat_id, IS_TASK_TO_DO)
         if list_filter == "mine":
             statement = statement.where(
                 Task.assignee_id == user_id,
@@ -41,7 +42,7 @@ class TaskRepository(FlatScopedRepository[Task]):
         elif list_filter == "overdue":
             statement = statement.where(
                 Task.status == TaskStatus.OPEN,
-                Task.due_date < date.today(),
+                Task.due_date < today,
             )
         elif list_filter == "done":
             statement = statement.where(Task.status == TaskStatus.DONE)
@@ -53,9 +54,52 @@ class TaskRepository(FlatScopedRepository[Task]):
         statement = select(func.count()).select_from(Task).where(
             Task.flat_id == flat_id,
             Task.status == TaskStatus.OPEN,
-            or_(Task.parent_task_id.is_not(None), Task.recurrence == Recurrence.NONE),
+            IS_TASK_TO_DO,
         )
         return self._session.scalar(statement) or 0
+
+    def list_templates(self, flat_id: int) -> list[Task]:
+        """Szablony serii mieszkania razem z kolejką rotacji."""
+        statement = (
+            self._select()
+            .options(selectinload(Task.rotation_members))
+            .where(
+                Task.flat_id == flat_id,
+                Task.parent_task_id.is_(None),
+                Task.recurrence != Recurrence.NONE,
+            )
+            .order_by(Task.id)
+        )
+        return list(self._session.scalars(statement))
+
+    def existing_occurrence_indices(self, flat_id: int, template_id: int) -> set[int]:
+        statement = select(Task.occurrence_index).where(
+            Task.flat_id == flat_id, Task.parent_task_id == template_id
+        )
+        return set(self._session.scalars(statement))
+
+    def delete_open_occurrences(self, flat_id: int, template_id: int, from_day: date | None) -> int:
+        """Usuwa niewykonane wystąpienia serii (od ``from_day`` albo wszystkie); wykonane zostają."""
+        statement = delete(Task).where(
+            Task.flat_id == flat_id,
+            Task.parent_task_id == template_id,
+            Task.status == TaskStatus.OPEN,
+        )
+        if from_day is not None:
+            statement = statement.where(Task.due_date >= from_day)
+        return self._session.execute(
+            statement.execution_options(synchronize_session="fetch")
+        ).rowcount
+
+    def detach_occurrences(self, flat_id: int, template_id: int) -> int:
+        """Odpina pozostałe wystąpienia od serii: zostają jako zwykłe zadania (historia, zaległe)."""
+        statement = (
+            update(Task)
+            .where(Task.flat_id == flat_id, Task.parent_task_id == template_id)
+            .values(parent_task_id=None)
+            .execution_options(synchronize_session="fetch")
+        )
+        return self._session.execute(statement).rowcount
 
     def claim_if_open(self, flat_id: int, task_id: int, user_id: int) -> bool:
         """„Biorę”: zadanie z puli dostaje osobę tylko wtedy, gdy nikt go jeszcze nie wziął."""
@@ -99,7 +143,7 @@ class TaskRepository(FlatScopedRepository[Task]):
                 Task.id == task_id,
                 Task.flat_id == flat_id,
                 Task.status == TaskStatus.OPEN,
-                or_(Task.parent_task_id.is_not(None), Task.recurrence == Recurrence.NONE),
+                IS_TASK_TO_DO,
                 *conditions,
             )
             .values(**values)

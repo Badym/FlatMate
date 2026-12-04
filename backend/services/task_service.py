@@ -7,6 +7,7 @@ from datetime import date
 from typing import TYPE_CHECKING, NoReturn
 
 from backend.audit import audit_event
+from backend.core import clock
 from backend.core.extensions import db
 from backend.models import Recurrence, Task, TaskStatus
 from backend.models.types import utcnow
@@ -66,12 +67,31 @@ class TaskService:
         self._task_types = task_types or TaskTypeRepository()
         self._memberships = memberships or MembershipRepository()
 
-    def list_one_off(
-        self, flat_id: int, user_id: int, list_filter: str = "all"
+    def list_tasks(
+        self, flat_id: int, user_id: int, list_filter: str = "all", today: date | None = None
     ) -> list[Task]:
+        """Zadania jednorazowe i wystąpienia serii; najpierw uzupełnia wystąpienia do horyzontu."""
         if list_filter not in self.LIST_FILTERS:
             raise InvalidTaskFilter
-        return self._tasks.list_one_off(flat_id, list_filter, user_id)
+        today = today or clock.today()
+        from backend.services.recurrence_service import RecurrenceService
+
+        RecurrenceService(tasks=self._tasks).ensure_occurrences(flat_id, today)
+        return self._tasks.list_tasks(flat_id, list_filter, user_id, today)
+
+    def get_editable(self, flat_id: int, task_id: int, user_id: int, is_admin: bool) -> Task:
+        """Zadanie jednorazowe albo szablon serii do edycji lub usunięcia (autor lub admin).
+
+        Pojedyncze wystąpienie serii nie jest edytowalne: zmienia się całą serię.
+        """
+        task = self._tasks.get_in_flat(flat_id, task_id)
+        if task is None or task.is_occurrence:
+            raise TaskNotFound
+        if not is_admin and task.created_by_id != user_id:
+            raise TaskPermissionDenied
+        if task.is_done:
+            raise TaskAlreadyDone
+        return task
 
     def list_task_types(self, flat_id: int) -> list[TaskType]:
         return self._task_types.list_available(flat_id)
@@ -81,11 +101,6 @@ class TaskService:
             (membership.user_id, membership.user.display_name)
             for membership in self._memberships.list_active(flat_id)
         ]
-
-    def get_one_off_for_management(
-        self, flat_id: int, task_id: int, user_id: int, is_admin: bool
-    ) -> Task:
-        return self._get_manageable_task(flat_id, task_id, user_id, is_admin)
 
     def create_one_off(
         self,
