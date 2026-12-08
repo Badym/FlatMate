@@ -90,7 +90,15 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run bandit -c pyproject.toml -r backend -ll
+      - name: Skanowanie kodu Bandit
+        run: uv run bandit -c pyproject.toml -r backend -f json -o bandit-results.json
+      - name: Zapisz wynik Bandit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v7.0.0
+        with:
+          name: bandit-results
+          path: bandit-results.json
+          if-no-files-found: warn
 
   pip-audit:
     name: pip-audit (zależności)
@@ -105,7 +113,14 @@ jobs:
       - name: Audyt zależności produkcyjnych z uv.lock
         run: |
           uv export --frozen --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements-audit.txt"
-          uv run pip-audit --strict --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements-audit.txt"
+          uv run pip-audit --strict --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements-audit.txt" -f json -o pip-audit-results.json
+      - name: Zapisz wynik pip-audit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v7.0.0
+        with:
+          name: pip-audit-results
+          path: pip-audit-results.json
+          if-no-files-found: warn
 
   gitleaks:
     name: gitleaks (sekrety)
