@@ -157,3 +157,38 @@ Pipeline uruchamia się sam po każdym pushu na dowolną gałąź i przy każdym
 | Obraz Dockera | budowa obrazu produkcyjnego |
 
 Wynik widać przy commicie i w pull requeście: zielony ptaszek, gdy wszystkie zadania przeszły, albo czerwony krzyżyk z nazwą zadania, które się nie powiodło. Logi są w zakładce Actions. Pull request z czerwonym wynikiem nie jest scalany.
+
+## Kontrola bezpieczeństwa (Etap 5)
+
+W projekcie zastosowano analizę statyczną kodu oraz SCA:
+
+- **Bandit 1.9.4** — analizuje kod Python w katalogu `backend/` pod kątem niebezpiecznych konstrukcji i słabych ustawień.
+- **pip-audit 2.10.1** — sprawdza zależności produkcyjne wyeksportowane z `uv.lock` względem znanych podatności CVE.
+- **gitleaks** — skanuje repozytorium i historię Git pod kątem wycieków sekretów.
+
+Wersje narzędzi Python są zapisane w [`requirements-security.txt`](requirements-security.txt).
+
+### Uruchomienie lokalne
+
+Zainstaluj narzędzia bezpieczeństwa i wykonaj skany:
+
+```powershell
+uv sync --locked
+uv run bandit -c pyproject.toml -r backend -f json -o bandit-report.json
+uv export --frozen --no-dev --no-emit-project --format requirements-txt -o $env:TEMP\flatmate-audit.txt
+uv run pip-audit --strict --require-hashes --disable-pip -r $env:TEMP\flatmate-audit.txt -f json -o pip-audit-report.json
+```
+
+Analiza obejmuje:
+
+- wszystkie pliki Python w `backend/`, z pominięciem katalogów wskazanych w sekcji `[tool.bandit]`,
+- wszystkie zależności produkcyjne zapisane w `uv.lock`,
+- historię Git i bieżący stan repozytorium w przypadku gitleaks.
+
+### Uruchomienie w CI
+
+Skany uruchamiają się automatycznie przy każdym `push` na dowolną gałąź oraz każdym pull requeście przez GitHub Actions. Joby `Bandit (SAST)`, `pip-audit (zależności)` i `gitleaks (sekrety)` działają równolegle z testami i migracjami.
+
+- niepotwierdzony wynik Bandit lub pip-audit powoduje niezaliczenie pipeline'u,
+- wynik Bandit jest publikowany jako artefakt joba,
+- raport końcowy znajduje się w [`docs/RAPORT_KONTROLI_BEZPIECZENSTWA.md`](docs/RAPORT_KONTROLI_BEZPIECZENSTWA.md).

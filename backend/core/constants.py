@@ -14,7 +14,7 @@ INVITE_VALIDITY_DAYS = 7  # SR-8, T-08
 # Logowanie: SR-2, T-03. Limity na adres IP liczą tylko nieudane próby (status 401).
 LOGIN_RATE_LIMIT = "5 per minute;20 per hour"
 REGISTER_RATE_LIMIT = "10 per hour"
-PASSWORD_CHANGE_RATE_LIMIT = "10 per hour"
+PASSWORD_CHANGE_RATE_LIMIT = "10 per hour"  # nosec B105
 LOGIN_MAX_FAILURES = 10  # tyle nieudanych prób na konto zakłada blokadę
 LOGIN_LOCK_MINUTES = 15
 
