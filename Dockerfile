@@ -3,7 +3,7 @@
 # ---------------------------------------------------------------------------
 # Etap bazowy: zależności produkcyjne z uv.lock (powtarzalne wersje, T-12)
 # ---------------------------------------------------------------------------
-FROM python:3.13-alpine AS base
+FROM python:3.15-alpine AS base
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /bin/uv
 
@@ -42,7 +42,7 @@ CMD ["pytest", "--cov=backend", "--cov-report=term-missing", "--cov-fail-under=8
 # Etap produkcyjny: czysty obraz z kodem aplikacji i jej zależnościami,
 # użytkownik bez uprawnień roota, bez narzędzi do instalowania pakietów
 # ---------------------------------------------------------------------------
-FROM python:3.13-alpine AS runtime
+FROM python:3.15-alpine AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
