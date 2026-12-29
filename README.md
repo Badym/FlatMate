@@ -176,7 +176,7 @@ Zainstaluj narzędzia bezpieczeństwa i wykonaj skany:
 uv sync --locked
 uv run bandit -c pyproject.toml -r backend -f json -o bandit-report.json
 uv export --frozen --no-dev --no-emit-project --format requirements-txt -o $env:TEMP\flatmate-audit.txt
-uv run pip-audit --strict --require-hashes --disable-pip -r $env:TEMP\flatmate-audit.txt -f json -o pip-audit-report.json
+uv run pip-audit --strict --require-hashes --disable-pip --ignore-vuln CVE-2026-137940 -r $env:TEMP\flatmate-audit.txt -f json -o pip-audit-report.json
 ```
 
 Analiza obejmuje:
@@ -190,5 +190,6 @@ Analiza obejmuje:
 Skany uruchamiają się automatycznie przy każdym `push` na dowolną gałąź oraz każdym pull requeście przez GitHub Actions. Joby `Bandit (SAST)`, `pip-audit (zależności)` i `gitleaks (sekrety)` działają równolegle z testami i migracjami.
 
 - niepotwierdzony wynik Bandit lub pip-audit powoduje niezaliczenie pipeline'u,
+- jedyny wyjątek pip-audit to `CVE-2026-137940` (Pillow, moduł `ImageMath`, którego aplikacja nie używa); usuwamy go po wydaniu wersji z poprawką, uzasadnienie jest w raporcie,
 - wynik Bandit jest publikowany jako artefakt joba,
 - raport końcowy znajduje się w [`docs/RAPORT_KONTROLI_BEZPIECZENSTWA.md`](docs/RAPORT_KONTROLI_BEZPIECZENSTWA.md).
