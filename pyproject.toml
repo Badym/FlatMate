@@ -17,7 +17,7 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "psycopg[binary]>=3.3.10",
     "gunicorn>=26.2.0",
-    "tzdata>=2026.5",
+    "tzdata>=2026.6",
 ]
 
 [dependency-groups]
