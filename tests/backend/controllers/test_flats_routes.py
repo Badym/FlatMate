@@ -59,9 +59,11 @@ def test_counts_open_tasks_without_series_templates(client, login, make_user, ma
     task_type = default_task_types[0]
 
     def task(**fields) -> Task:
-        return Task(flat=flat, task_type=task_type, title="Zadanie", due_date=date.today(), **fields)
+        fields.setdefault("due_date", date.today())
+        return Task(flat=flat, task_type=task_type, title="Zadanie", **fields)
 
-    template = task(recurrence=Recurrence.WEEKLY)
+    # Seria startuje za dwa miesiące, więc lista mieszkań nie dopisuje jej wystąpień.
+    template = task(recurrence=Recurrence.WEEKLY, due_date=date.today() + timedelta(days=60))
     db.session.add_all(
         [
             task(),
@@ -415,3 +417,305 @@ def test_join_page_shows_request_form_and_status(client, login, make_user, make_
     after = client.get("/join/page-token").get_data(as_text=True)
     assert "Twoja prośba oczekuje na akceptację administratora." in after
     assert "Poproś o dołączenie" not in after
+
+
+def test_flat_page_shows_calendar_of_current_month(client, login, make_user, make_flat, default_task_types) -> None:
+    from backend.services.calendar_service import MonthRef
+
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    today = date.today()
+    db.session.add(
+        Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin,
+            title="Podlać kwiaty", due_date=today, assignee_id=admin.id,
+        )
+    )
+    db.session.commit()
+    login(admin)
+
+    html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+
+    current = MonthRef(today.year, today.month)
+    assert current.label in html
+    assert "Podlać kwiaty" in html
+    assert f"?month={current.shift(1).key}" in html
+    assert f"?month={current.shift(-1).key}" in html
+
+
+def test_flat_page_shows_planned_series_in_later_month(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    from backend.services.calendar_service import MonthRef
+
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+    client.post(
+        f"/flats/{flat.id}/tasks/new",
+        data={
+            "title": "Sprzątanie łazienki",
+            "task_type_id": str(default_task_types[0].id),
+            "due_date": date.today().isoformat(),
+            "recurrence": "weekly",
+            "assignee_id": "pool",
+        },
+    )
+    later = MonthRef(date.today().year, date.today().month).shift(2)
+
+    response = client.get(f"/flats/{flat.id}?month={later.key}")
+
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert later.label in html
+    assert "Sprzątanie łazienki" in html
+    assert "planowane" in html
+
+
+@pytest.mark.security
+@pytest.mark.parametrize("month", ["2026-13", "grudzien", "9999-01", "2026-12-01"])
+def test_flat_page_rejects_invalid_or_distant_month(client, login, make_user, make_flat, month: str) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+
+    assert client.get(f"/flats/{flat.id}", query_string={"month": month}).status_code == 400
+
+
+def _task_list_section(html: str) -> str:
+    import re
+
+    match = re.search(r'<section[^>]*id="zadania".*?</section>', html, re.DOTALL)
+    assert match is not None
+    return match.group(0)
+
+
+def _stat(html: str, label: str) -> str:
+    import re
+
+    match = re.search(rf'{label}</div>\s*<div class="fm-stat-value">(\d+)</div>', html)
+    assert match is not None, label
+    return match.group(1)
+
+
+def test_flat_page_shows_counters_list_and_task_actions(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    today = date.today()
+
+    def task(title: str, due: date, assignee) -> Task:
+        created = Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin,
+            title=title, due_date=due, assignee_id=assignee.id if assignee else None,
+        )
+        db.session.add(created)
+        return created
+
+    mine = task("Moje pranie", today, member)
+    pool = task("Do wzięcia", today + timedelta(days=1), None)
+    late = task("Zaległe okna", today - timedelta(days=2), admin)
+    db.session.commit()
+    login(member)
+
+    html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+
+    assert (_stat(html, "Moje zadania"), _stat(html, "Do wzięcia"), _stat(html, "Zaległe")) == ("1", "1", "1")
+    section = _task_list_section(html)
+    assert "<details" in section
+    assert f'action="/flats/{flat.id}/tasks/{pool.id}/claim"' in section
+    assert f'action="/flats/{flat.id}/tasks/{mine.id}/done"' in section
+    assert f'action="/flats/{flat.id}/tasks/{late.id}/done"' not in section
+    assert f"/flats/{flat.id}/tasks/{mine.id}/edit" not in section
+
+
+def test_flat_page_keeps_month_and_filter_in_task_forms(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    from backend.services.calendar_service import MonthRef
+
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    task = Task(
+        flat=flat, task_type=default_task_types[0], created_by=admin,
+        title="Do wzięcia", due_date=date.today(), assignee_id=None,
+    )
+    db.session.add(task)
+    db.session.commit()
+    login(admin)
+    next_month = MonthRef(date.today().year, date.today().month).shift(1).key
+
+    section = _task_list_section(
+        client.get(f"/flats/{flat.id}", query_string={"month": next_month, "filter": "pool"}).get_data(as_text=True)
+    )
+    assert f'name="month" value="{next_month}"' in section
+    assert 'name="filter" value="pool"' in section
+
+    response = client.post(
+        f"/flats/{flat.id}/tasks/{task.id}/claim", data={"month": next_month, "filter": "pool"}
+    )
+    location = response.headers["Location"]
+    assert f"month={next_month}" in location
+    assert "filter=pool" in location
+    assert location.endswith("#zadania")
+
+
+@pytest.mark.security
+def test_invalid_month_in_task_form_is_ignored(client, login, make_user, make_flat, default_task_types) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    task = Task(
+        flat=flat, task_type=default_task_types[0], created_by=admin,
+        title="Do wzięcia", due_date=date.today(), assignee_id=None,
+    )
+    db.session.add(task)
+    db.session.commit()
+    login(admin)
+
+    response = client.post(
+        f"/flats/{flat.id}/tasks/{task.id}/claim", data={"month": "9999-99", "filter": "pool"}
+    )
+
+    assert "month=" not in response.headers["Location"]
+
+
+def test_flat_page_menu_offers_leaving_and_deleting(client, login, make_user, make_flat, add_member) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+
+    login(admin)
+    admin_html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+    login(member)
+    member_html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+
+    assert f'action="/flats/{flat.id}/leave"' in admin_html
+    assert f'href="/flats/{flat.id}/delete"' in admin_html
+    assert f'action="/flats/{flat.id}/leave"' in member_html
+    assert f'href="/flats/{flat.id}/delete"' not in member_html
+    assert f'href="/flats/{flat.id}/tasks/new"' in member_html
+
+
+def test_flat_card_shows_my_and_overdue_tasks(client, login, make_user, make_flat, add_member, default_task_types) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    member_id, admin_id = member.id, admin.id
+    db.session.add_all([
+        Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin, title="Moje",
+            due_date=date.today(), assignee_id=member_id,
+        ),
+        Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin, title="Spóźnione",
+            due_date=date.today() - timedelta(days=1), assignee_id=admin_id,
+        ),
+    ])
+    db.session.commit()
+    login(member)
+
+    html = client.get("/flats").get_data(as_text=True)
+
+    assert "Twoje: 1" in html
+    assert "Zaległe: 1" in html
+
+
+def _open_panels(html: str) -> dict[str, bool]:
+    import re
+
+    return {
+        name: bool(is_open)
+        for name, is_open in re.findall(r'<details class="fm-panel-details" data-fm-panel="(\w+)"( open)?>', html)
+    }
+
+
+def test_flat_page_panels_follow_saved_choice(client, login, make_user, make_flat) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+
+    assert _open_panels(client.get(f"/flats/{flat.id}").get_data(as_text=True)) == {
+        "members": False, "calendar": True, "tasks": True,
+    }
+
+    client.set_cookie("fm_panels", "calendar:0|tasks:0|members:1")
+    assert _open_panels(client.get(f"/flats/{flat.id}").get_data(as_text=True)) == {
+        "members": True, "calendar": False, "tasks": False,
+    }
+    # Kafelek licznika prowadzi do listy z filtrem, więc lista musi być widoczna.
+    filtered = client.get(f"/flats/{flat.id}", query_string={"filter": "pool"}).get_data(as_text=True)
+    assert _open_panels(filtered)["tasks"] is True
+
+
+@pytest.mark.security
+@pytest.mark.parametrize(
+    "cookie",
+    [
+        '"><script>alert(1)</script>',
+        "calendar:2|tasks:yes|admin:1|members",
+        "members:1" + "|x:1" * 200,
+    ],
+)
+def test_flat_page_ignores_unexpected_panel_cookie(client, login, make_user, make_flat, cookie: str) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+    client.set_cookie("fm_panels", cookie)
+
+    response = client.get(f"/flats/{flat.id}")
+
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert "<script>alert(1)</script>" not in html
+    assert _open_panels(html) == {"members": False, "calendar": True, "tasks": True}
+
+
+@pytest.mark.security
+def test_only_admin_sees_join_requests_on_flat_page(client, login, make_user, make_flat, add_member) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    add_member(flat, make_user(display_name="Czekający Czesiek"), status=MembershipStatus.PENDING)
+
+    login(member)
+    member_html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+    login(admin)
+    admin_html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+
+    assert "1 prośba" in admin_html and "Rozpatrz prośby" in admin_html
+    assert "prośb" not in member_html
+    assert "Czekający Czesiek" not in admin_html
+    assert f'href="/flats/{flat.id}/invites"' not in member_html
+
+
+def test_task_list_shows_urgent_groups_first_and_done_last(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    today = date.today()
+    for title, due, assignee_id, status in [
+        ("Wykonane pranie", today - timedelta(days=9), admin.id, TaskStatus.DONE),
+        ("Spóźnione okna", today - timedelta(days=2), admin.id, TaskStatus.OPEN),
+        ("Dzisiejsze śmieci", today, admin.id, TaskStatus.OPEN),
+        ("Wolne zakupy", today + timedelta(days=1), None, TaskStatus.OPEN),
+        ("Przyszły odkurzacz", today + timedelta(days=3), admin.id, TaskStatus.OPEN),
+    ]:
+        db.session.add(Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin, title=title, due_date=due,
+            assignee_id=assignee_id, status=status,
+            done_at=utcnow() if status is TaskStatus.DONE else None,
+            done_by_id=admin.id if status is TaskStatus.DONE else None,
+        ))
+    db.session.commit()
+    login(admin)
+
+    section = _task_list_section(client.get(f"/flats/{flat.id}").get_data(as_text=True))
+
+    groups = ["overdue", "today", "pool", "upcoming", "done"]
+    positions = [section.index(f"fm-task-group-{group}") for group in groups]
+    assert positions == sorted(positions)
+    titles = ["Spóźnione okna", "Dzisiejsze śmieci", "Wolne zakupy", "Przyszły odkurzacz", "Wykonane pranie"]
+    assert [section.index(title) for title in titles] == sorted(section.index(title) for title in titles)

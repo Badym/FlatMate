@@ -3,6 +3,7 @@
 #   docker compose up --build                      – uruchom aplikację z istniejącym .env
 #   docker compose --profile test run --rm tests   – testy w kontenerze na osobnej, ulotnej bazie
 #   docker compose up -d db-test && uv run pytest   – testy lokalnie na tej samej bazie testowej
+#   docker compose --profile scan run --rm scan    – skan kontenera aplikacji (opis w README.md)
 # Sekrety pochodzą z pliku .env (wzór: .env.example).
 
 name: flatmate
@@ -17,6 +18,8 @@ services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
+    # Od razu jako postgres, bez startu z roota, więc nie potrzebuje żadnych uprawnień.
+    user: postgres
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-flatmate}
       POSTGRES_USER: ${POSTGRES_USER:-flatmate}
@@ -27,6 +30,13 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck: *postgres-healthcheck
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 150
 
   web:
     build:
@@ -47,7 +57,7 @@ services:
       - "127.0.0.1:${WEB_PORT:-8000}:8000"
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=64m,mode=1777
     volumes:
       # Awatary użytkowników; reszta systemu plików kontenera jest tylko do odczytu.
       - avatars:/app/frontend/static/uploads
@@ -55,6 +65,10 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # Limity zasobów: błąd albo atak na aplikację nie zajmie całego komputera.
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 100
 
   tests:
     build:
@@ -81,6 +95,21 @@ services:
       - "127.0.0.1:${POSTGRES_TEST_PORT:-5434}:5432"
     healthcheck: *postgres-healthcheck
 
+  # Skaner podatności Trivy. Czyta .scan/container.tar (docker export działającego
+  # kontenera), więc nie potrzebuje dostępu do gniazda Dockera. Obraz przypięty skrótem
+  # SHA-256: w marcu 2026 przejęto wydanie Trivy 0.69.4 i jego akcje GitHuba.
+  scan:
+    image: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    profiles: ["scan"]
+    entrypoint: ["sh", "/scan.sh"]
+    volumes:
+      - ./docker/scan.sh:/scan.sh:ro
+      - ./.scan:/scan
+      - trivy-cache:/root/.cache/trivy
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   pgdata:
   avatars:
+  trivy-cache:

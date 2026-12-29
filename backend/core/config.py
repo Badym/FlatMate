@@ -12,8 +12,11 @@ import os
 import secrets
 from datetime import timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 MIN_SECRET_KEY_LENGTH = 32
+# Strefa, w której liczymy „dziś” dla terminów zadań (core/clock.py).
+DEFAULT_TIMEZONE = "Europe/Warsaw"
 
 # Awatary leżą wśród plików statycznych (losowe nazwy); w Dockerze to osobny wolumen.
 DEFAULT_AVATAR_UPLOAD_DIR = Path(__file__).resolve().parents[2] / "frontend" / "static" / "uploads" / "avatars"
@@ -24,6 +27,14 @@ def _env_bool(name: str, default: bool = False) -> bool:
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _timezone_name(name: str) -> str:
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise RuntimeError(f"Nieznana strefa czasowa APP_TIMEZONE={name!r}, np. Europe/Warsaw.") from exc
+    return name
 
 
 def _require_env(name: str) -> str:
@@ -67,6 +78,7 @@ class BaseConfig:
         self.SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
         self.SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL", "").strip()
         self.TRUST_PROXY = _env_bool("TRUST_PROXY")
+        self.APP_TIMEZONE = _timezone_name(os.environ.get("APP_TIMEZONE", "").strip() or DEFAULT_TIMEZONE)
         # Hasło kont demo dla `flask seed-demo` (niedostępne w produkcji).
         self.DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "")
 
@@ -103,6 +115,8 @@ class TestingConfig(BaseConfig):
         self.SECRET_KEY = secrets.token_hex(32)
         # Osobna baza PostgreSQL tylko dla testów: docker compose up -d db-test
         self.SQLALCHEMY_DATABASE_URI = _require_env("TEST_DATABASE_URL")
+        # „Dziś” zgodne z date.today() kontenera testów; strefę polską sprawdza test_clock.py.
+        self.APP_TIMEZONE = "UTC"
 
 
 class ProductionConfig(BaseConfig):

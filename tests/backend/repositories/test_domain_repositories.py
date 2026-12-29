@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+
+import pytest
 
 from backend.core.extensions import db
-from backend.models import MembershipStatus, MemberRole, Task, TaskStatus, TaskType
+from backend.models import MembershipStatus, MemberRole, Recurrence, Task, TaskStatus, TaskType
 from backend.models.types import utcnow
 from backend.repositories import (
     FlatRepository,
@@ -97,7 +99,7 @@ def test_unassign_open_tasks_only_for_user_in_flat(make_flat, make_user, add_mem
     def task(flat_, assignee, **fields) -> Task:
         return Task(flat=flat_, task_type=task_type, title="Zadanie", due_date=date.today(), assignee=assignee, **fields)
 
-    open_task = task(flat, user)
+    open_task = task(flat, user, assigned_manually=True)
     done_task = task(flat, user, status=TaskStatus.DONE, done_at=utcnow())
     colleague_task = task(flat, other_user)
     other_flat_task = task(other_flat, user)
@@ -108,7 +110,136 @@ def test_unassign_open_tasks_only_for_user_in_flat(make_flat, make_user, add_mem
     db.session.commit()
 
     assert released == 1
-    assert open_task.assignee_id is None
+    assert (open_task.assignee_id, open_task.assigned_manually) == (None, False)
     assert done_task.assignee_id == user.id
     assert colleague_task.assignee_id == other_user.id
     assert other_flat_task.assignee_id == user.id
+
+
+class TestTaskStateUpdates:
+    """Warunkowe UPDATE: zmiana przechodzi tylko z oczekiwanego stanu (wyścigi, SR-4)."""
+
+    @pytest.fixture
+    def flat_with_people(self, make_flat, make_user, add_member, default_task_types):
+        flat, user, other = make_flat(), make_user(), make_user()
+        add_member(flat, user)
+        add_member(flat, other)
+
+        def task(**fields) -> Task:
+            created = Task(
+                flat=flat,
+                task_type=default_task_types[0],
+                title="Zadanie",
+                due_date=date(2026, 12, 10),
+                **fields,
+            )
+            db.session.add(created)
+            db.session.commit()
+            return created
+
+        return flat, user, other, task
+
+    def test_claim_succeeds_once(self, flat_with_people) -> None:
+        flat, user, other, task = flat_with_people
+        pool_task = task()
+        repository = TaskRepository()
+
+        assert repository.claim_if_open(flat.id, pool_task.id, user.id) is True
+        assert repository.claim_if_open(flat.id, pool_task.id, other.id) is False
+        assert (pool_task.assignee_id, pool_task.assigned_manually) == (user.id, True)
+
+    def test_claim_skips_templates_and_done_tasks(self, flat_with_people) -> None:
+        flat, user, _other, task = flat_with_people
+        template = task(recurrence=Recurrence.WEEKLY)
+        done = task(status=TaskStatus.DONE, done_at=utcnow())
+        repository = TaskRepository()
+
+        assert repository.claim_if_open(flat.id, template.id, user.id) is False
+        assert repository.claim_if_open(flat.id, done.id, user.id) is False
+        assert template.assignee_id is None
+        assert done.assignee_id is None
+
+    @pytest.mark.security
+    def test_updates_are_scoped_to_flat(self, flat_with_people, make_flat) -> None:
+        _flat, user, _other, task = flat_with_people
+        pool_task = task()
+        foreign_flat = make_flat()
+        repository = TaskRepository()
+
+        assert repository.claim_if_open(foreign_flat.id, pool_task.id, user.id) is False
+        assert repository.assign_if_open(foreign_flat.id, pool_task.id, user.id) is False
+        assert pool_task.assignee_id is None
+
+    def test_mark_done_requires_expected_assignee(self, flat_with_people) -> None:
+        flat, user, other, task = flat_with_people
+        assigned = task(assignee_id=user.id)
+        repository = TaskRepository()
+        now = utcnow()
+
+        assert repository.mark_done_if_open(
+            flat.id, assigned.id, assignee_id=other.id, done_by_id=other.id, done_at=now
+        ) is False
+        assert assigned.status is TaskStatus.OPEN
+
+        assert repository.mark_done_if_open(
+            flat.id, assigned.id, assignee_id=user.id, done_by_id=user.id, done_at=now
+        ) is True
+        assert (assigned.status, assigned.done_by_id, assigned.done_at) == (TaskStatus.DONE, user.id, now)
+
+        assert repository.mark_done_if_open(
+            flat.id, assigned.id, assignee_id=user.id, done_by_id=user.id, done_at=now
+        ) is False
+
+    def test_assign_changes_only_open_tasks(self, flat_with_people) -> None:
+        flat, user, other, task = flat_with_people
+        open_task = task(assignee_id=user.id)
+        done = task(assignee_id=user.id, status=TaskStatus.DONE, done_at=utcnow())
+        repository = TaskRepository()
+
+        assert repository.assign_if_open(flat.id, open_task.id, other.id) is True
+        assert repository.assign_if_open(flat.id, done.id, other.id) is False
+        assert (open_task.assignee_id, open_task.assigned_manually) == (other.id, True)
+        assert (done.assignee_id, done.assigned_manually) == (user.id, False)
+
+
+def test_open_occurrences_for_update_are_open_ones_of_series_from_day(make_flat, default_task_types) -> None:
+    flat, other_flat = make_flat(), make_flat()
+    day = date(2026, 12, 10)
+
+    def task(**fields) -> Task:
+        fields.setdefault("due_date", day)
+        created = Task(flat=flat, task_type=default_task_types[0], title="Zadanie", **fields)
+        db.session.add(created)
+        db.session.flush()
+        return created
+
+    template = task(recurrence=Recurrence.WEEKLY)
+    other_series = task(recurrence=Recurrence.WEEKLY)
+    task(parent_task_id=template.id, occurrence_index=0, due_date=day - timedelta(days=7))
+    current = task(parent_task_id=template.id, occurrence_index=1)
+    task(
+        parent_task_id=template.id, occurrence_index=2, due_date=day + timedelta(days=7),
+        status=TaskStatus.DONE, done_at=utcnow(),
+    )
+    later = task(parent_task_id=template.id, occurrence_index=3, due_date=day + timedelta(days=14))
+    task(parent_task_id=other_series.id, occurrence_index=0)
+    db.session.commit()
+    repository = TaskRepository()
+
+    assert repository.list_open_occurrences_for_update(flat.id, template.id, from_day=day) == [current, later]
+    assert repository.list_open_occurrences_for_update(other_flat.id, template.id, from_day=day) == []
+
+
+@pytest.mark.security
+def test_locked_read_is_scoped_to_flat(make_flat, default_task_types) -> None:
+    flat, other_flat = make_flat(), make_flat()
+    template = Task(
+        flat=flat, task_type=default_task_types[0], title="Seria",
+        due_date=date(2026, 12, 10), recurrence=Recurrence.WEEKLY,
+    )
+    db.session.add(template)
+    db.session.commit()
+    repository = TaskRepository()
+
+    assert repository.get_in_flat_for_update(flat.id, template.id) is template
+    assert repository.get_in_flat_for_update(other_flat.id, template.id) is None

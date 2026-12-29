@@ -17,7 +17,7 @@ Projekt realizowany w ramach przedmiotu **Projektowanie, Bezpieczeństwo i Opera
 - **Frontend:** katalog `frontend/` – szablony Jinja2 podzielone na layouty, komponenty i strony, Bootstrap 5.3, Bootstrap Icons, własny motyw z trybem jasnym i ciemnym ([zasady](frontend/README.md))
 - **Baza danych:** PostgreSQL 17 w Dockerze, migracje Alembic (Flask-Migrate)
 - **Biblioteki:** Flask-SQLAlchemy, Flask-Login, Flask-WTF, Flask-Limiter, Pillow
-- **Narzędzia:** uv (zależności), Docker Compose, GitHub Actions (pytest, Bandit, pip-audit, gitleaks)
+- **Narzędzia:** uv (zależności), Docker Compose, GitHub Actions (pytest, Bandit, pip-audit, gitleaks, Trivy)
 
 ## Krótki opis
 
@@ -33,11 +33,10 @@ Projekt realizowany w ramach przedmiotu **Projektowanie, Bezpieczeństwo i Opera
 
 - rejestracja, logowanie i edycja profilu,
 - mieszkania z rolą admina; dołączanie przez link zaproszenia z akceptacją admina,
-- tworzenie, edycja i usuwanie zadań jednorazowych z typem, terminem i przypisaniem; przegląd z filtrami: moje, pula, wszystkie, zaległe i wykonane,
-- zadania jednorazowe i cykliczne z typami, terminami; rotacja, stała osoba lub pula „do wzięcia”,
-- kalendarz zadań mieszkania.
+- zadania jednorazowe i cykliczne (codziennie, co tydzień, co miesiąc) z typem i terminem; rotacja, stała osoba lub pula „do wzięcia”; przyciski „Biorę” i „Wykonane”,
+- strona mieszkania: kalendarz miesiąca z zadaniami w kolorach osób, liczniki (moje, do wzięcia, zaległe) i zwijana lista zadań z filtrami: wszystkie, moje, pula, zaległe i wykonane.
 
-Obecnie działają: konta i profil, mieszkania z zaproszeniami i zarządzaniem członkami oraz zadania jednorazowe. Zadania cykliczne, przejmowanie i oznaczanie zadań jako wykonane oraz kalendarz są w kolejnych etapach.
+Wszystkie funkcje z listy działają. „Dziś” i „zaległe” liczone są w strefie Europe/Warsaw (ustawienie `APP_TIMEZONE`).
 
 ## Struktura projektu
 
@@ -45,6 +44,7 @@ Obecnie działają: konta i profil, mieszkania z zaproszeniami i zarządzaniem c
 - `tests/` – testy (pytest),
 - `pyproject.toml` – zależności z wersjami (dokładne wersje w `uv.lock`),
 - `.env.example` – wzór konfiguracji; lokalny `.env` z sekretami tworzy `start.ps1`, a `.gitignore` wyklucza go z repozytorium,
+- `Dockerfile`, `compose.yaml` – obraz aplikacji i kontenery, `compose.dev.yaml` – tryb deweloperski,
 - `start.ps1` – uruchomienie jednym poleceniem.
 
 ## Baza danych
@@ -103,12 +103,12 @@ Przy pierwszym uruchomieniu skrypt tworzy z `.env.example` lokalny plik `.env` z
 
 ### Dane demo i tryb deweloperski
 
-Dane demonstracyjne można utworzyć poleceniem `docker compose exec web flask --app wsgi seed-demo`. Wygenerowane hasło znajduje się w `.env` w polu `DEMO_PASSWORD`; zaloguj się np. jako `ola@flatmate.example`. Polecenie seedowania jest wyłączone w środowisku produkcyjnym.
+Dane demonstracyjne (trzy konta, mieszkanie, zadania jednorazowe i serie z rotacją) można utworzyć poleceniem `docker compose exec web flask --app wsgi seed-demo`. Wygenerowane hasło znajduje się w `.env` w polu `DEMO_PASSWORD`; zaloguj się np. jako `ola@flatmate.example`. Polecenie seedowania jest wyłączone w środowisku produkcyjnym.
 
 Tryb deweloperski z automatycznym przeładowaniem kodu i biblioteką komponentów pod `/_ui/`:
 
 ```powershell
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+docker compose -f compose.yaml -f compose.dev.yaml up --build
 ```
 
 Porty można zmienić w `.env` (`WEB_PORT`, `POSTGRES_PORT`). Szczegółowa instrukcja instalacji Dockera, praca bez kontenera aplikacji (uv) i rozwiązywanie problemów: [docs/URUCHOMIENIE.md](docs/URUCHOMIENIE.md).
@@ -133,9 +133,9 @@ docker compose --profile test run --rm --build tests pytest -m security -v
 
 | Kategoria | Marker | Testów | Zakres |
 | --- | --- | --- | --- |
-| Jednostkowe | `unit` | 214 | pojedyncze funkcje: rejestracja, logowanie, profil i awatar, mieszkania i zaproszenia, zadania i filtry, modele, repozytoria, konfiguracja |
-| Integracyjne | `integration` | 5 | scenariusze użytkownika w `tests/integration/`: konto i profil, zmiana hasła, dołączenie przez zaproszenie, zadanie od dodania do usunięcia, przekazanie mieszkania |
-| Bezpieczeństwa | `security` | 105 | cudze mieszkania i zadania, za krótkie hasło, blokada konta i limity prób, sesje, CSRF, XSS, nagłówki, przekierowania, złośliwe pliki |
+| Jednostkowe | `unit` | 342 | pojedyncze funkcje: rejestracja, logowanie, profil i awatar, mieszkania i zaproszenia, zadania i filtry, „Biorę” i „Wykonane”, terminy i rotacja serii, kalendarz, zwijane panele i grupy listy zadań, modele, repozytoria, konfiguracja |
+| Integracyjne | `integration` | 8 | scenariusze użytkownika w `tests/integration/`: konto i profil, zmiana hasła, dołączenie przez zaproszenie, zadanie od dodania do usunięcia, przekazanie mieszkania, „Biorę” i „Wykonane”, rotacja serii, kalendarz strony mieszkania |
+| Bezpieczeństwa | `security` | 156 | cudze mieszkania i zadania, wyścigi przy „Biorę” i „Wykonane”, rotacja tylko przez admina, zakres miesiąca w kalendarzu, prośby o dołączenie tylko dla admina, podrobione ciasteczko paneli, za krótkie hasło, blokada konta i limity prób, sesje, CSRF, XSS, nagłówki, przekierowania, złośliwe pliki |
 | Endpoint | `endpoint` | 4 | `/health` zwraca 200 i `{"status": "ok"}`, `/ready` sprawdza bazę |
 
 Wynik zawiera pokrycie kodu (wymagane minimum 80%). Te same testy uruchamia automatycznie CI (niżej).
@@ -144,7 +144,7 @@ Wynik zawiera pokrycie kodu (wymagane minimum 80%). Te same testy uruchamia auto
 
 Narzędzie: **GitHub Actions**. Konfiguracja: [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
-Pipeline uruchamia się sam po każdym pushu na dowolną gałąź i przy każdym pull requeście. Każde zadanie działa na świeżej maszynie Ubuntu od GitHuba i samo pobiera kod z repozytorium. Zadania wykonują się równolegle:
+Pipeline uruchamia się sam po każdym pushu na dowolną gałąź i przy każdym pull requeście. Każde zadanie działa na świeżej maszynie Ubuntu od GitHuba i samo pobiera kod z repozytorium. Zadania wykonują się równolegle, a ostatnie (kontener) rusza dopiero, gdy wszystkie pozostałe się powiodą:
 
 | Zadanie | Co robi |
 | --- | --- |
@@ -154,7 +154,7 @@ Pipeline uruchamia się sam po każdym pushu na dowolną gałąź i przy każdym
 | pip-audit (zależności) | znane podatności w bibliotekach |
 | gitleaks (sekrety) | hasła i klucze w historii repozytorium |
 | Kontrola szablonów (CSP/XSS) | niebezpieczne konstrukcje w szablonach |
-| Obraz Dockera | budowa obrazu produkcyjnego |
+| Kontener (budowa i skan Trivy) | budowa obrazu, uruchomienie kontenera z bazą, sprawdzenie ograniczeń i skan uruchomionego kontenera |
 
 Wynik widać przy commicie i w pull requeście: zielony ptaszek, gdy wszystkie zadania przeszły, albo czerwony krzyżyk z nazwą zadania, które się nie powiodło. Logi są w zakładce Actions. Pull request z czerwonym wynikiem nie jest scalany.
 
@@ -193,3 +193,66 @@ Skany uruchamiają się automatycznie przy każdym `push` na dowolną gałąź o
 - jedyny wyjątek pip-audit to `CVE-2026-137940` (Pillow, moduł `ImageMath`, którego aplikacja nie używa); usuwamy go po wydaniu wersji z poprawką, uzasadnienie jest w raporcie,
 - wynik Bandit jest publikowany jako artefakt joba,
 - raport końcowy znajduje się w [`docs/RAPORT_KONTROLI_BEZPIECZENSTWA.md`](docs/RAPORT_KONTROLI_BEZPIECZENSTWA.md).
+
+## Konteneryzacja (Etap 6)
+
+Aplikacja działa w dwóch kontenerach opisanych w [`compose.yaml`](compose.yaml):
+
+| Kontener | Obraz | Zadanie |
+| --- | --- | --- |
+| `web` | budowany z [`Dockerfile`](Dockerfile) na bazie `python:3.13-alpine` | aplikacja FlatMate (gunicorn) |
+| `db` | `postgres:17-alpine` | baza danych |
+
+Dane są w wolumenach `pgdata` (baza) i `avatars` (zdjęcia), więc wymiana kontenera ich nie usuwa.
+
+### Uruchomienie kontenera
+
+Najprościej skryptem, który tworzy też plik `.env` z losowymi hasłami:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+Gdy `.env` już istnieje, wystarczy Docker Compose:
+
+```powershell
+docker compose up -d --build
+```
+
+Stan kontenerów pokazuje `docker compose ps`, logi `docker compose logs -f web`, a zatrzymuje je `docker compose down`.
+
+### Dostęp do aplikacji
+
+Aplikacja w kontenerze nasłuchuje na porcie 8000, udostępnionym tylko na tym komputerze: **http://localhost:8000**. Inny port ustawia `WEB_PORT` w `.env`. Czy kontener jest gotowy, pokazuje http://localhost:8000/ready.
+
+### Ograniczenia kontenerów
+
+| Zabezpieczenie | `web` | `db` |
+| --- | --- | --- |
+| Użytkownik bez uprawnień administratora | `flatmate` (UID 999) | `postgres` (UID 70) |
+| Bez dodatkowych uprawnień systemu (`cap_drop: ALL`, `no-new-privileges`) | tak | tak |
+| System plików tylko do odczytu | tak, zapis tylko do `/tmp` i katalogu awatarów | nie, baza zapisuje dane |
+| Limit pamięci | 768 MB | 512 MB |
+| Limit procesora | 1 rdzeń | 1 rdzeń |
+| Limit procesów | 100 | 150 |
+
+Hasła są w `.env`, a nie w obrazie. Obraz produkcyjny nie zawiera `pip`, `uv` ani testów.
+
+### Skaner bezpieczeństwa: Trivy
+
+[Trivy](https://trivy.dev) 0.77.0 sprawdza system plików **uruchomionego** kontenera aplikacji: pakiety Alpine, biblioteki Pythona i pozostawione sekrety. Podatność `HIGH` lub `CRITICAL` albo znaleziony sekret zatrzymuje pipeline. Nie ma żadnych wyjątków. Pełny raport CI zapisuje jako artefakt `trivy-report`.
+
+Ten sam skan lokalnie, przy działającej aplikacji:
+
+```powershell
+New-Item -ItemType Directory -Force .scan
+docker export -o .scan/container.tar flatmate-web-1
+docker compose --profile scan run --rm scan
+```
+
+Jeśli skan znajdzie podatności, najpierw zbuduj obraz od nowa z aktualnymi poprawkami i powtórz skan:
+
+```powershell
+docker compose build --pull --no-cache web
+docker compose up -d
+```

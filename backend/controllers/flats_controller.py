@@ -11,12 +11,16 @@ from flask import (
     render_template,
     url_for,
 )
+# Pod inną nazwą: funkcja widoku join.request zasłania nazwę ``request`` w tym module.
+from flask import request as http_request
 from flask_login import current_user, login_required
 
 from backend.audit import audit_event
+from backend.core import clock
 from backend.forms.flat_forms import DeleteFlatForm, EmptyActionForm, FlatForm
 from backend.models import MembershipStatus
 from backend.security.access import flat_admin_required, flat_member_required
+from backend.services.calendar_service import CalendarService, InvalidMonth, parse_month
 from backend.services.flat_service import (
     AdminTransferRequired,
     FlatAccessDenied,
@@ -27,9 +31,26 @@ from backend.services.flat_service import (
     LastAdminMustDelete,
     MembershipNotFound,
 )
+from backend.services.task_service import InvalidTaskFilter, TaskService
+from backend.services.task_status import group_by_display_status
 
 bp = Blueprint("flats", __name__, url_prefix="/flats")
 join_bp = Blueprint("join", __name__)
+
+TASK_LIST_FILTERS = (
+    ("all", "Wszystkie"),
+    ("mine", "Moje"),
+    ("pool", "Pula"),
+    ("overdue", "Zaległe"),
+    ("done", "Wykonane"),
+)
+TASK_LIST_EMPTY_STATES = {
+    "all": ("Brak zadań", "Dodaj zadanie, aby zaplanować obowiązki w mieszkaniu."),
+    "mine": ("Nie masz przypisanych zadań", "Przypisane do Ciebie otwarte zadania pojawią się tutaj."),
+    "pool": ("Pula zadań jest pusta", "Nie ma teraz otwartych zadań do wzięcia."),
+    "overdue": ("Brak zaległych zadań", "Nikt nie ma otwartych zadań po terminie."),
+    "done": ("Brak wykonanych zadań", "Wykonane zadania pojawią się tutaj."),
+}
 
 
 @bp.get("")
@@ -55,13 +76,37 @@ def create() -> str:
 @bp.get("/<int:flat_id>")
 @flat_member_required
 def detail(flat_id: int) -> str:
-    members = FlatService().list_members(flat_id)
+    """Strona mieszkania: liczniki, kalendarz miesiąca (``?month=RRRR-MM``) i lista zadań (``?filter=``)."""
+    today = clock.today()
+    list_filter = http_request.args.get("filter", "all")
+    try:
+        month = parse_month(http_request.args.get("month"), today)
+    except InvalidMonth:
+        abort(400)
+    task_service = TaskService()
+    try:
+        tasks = task_service.list_tasks(flat_id, current_user.id, list_filter, today)
+    except InvalidTaskFilter:
+        abort(400)
+    empty_title, empty_text = TASK_LIST_EMPTY_STATES[list_filter]
+    memberships = FlatService().list_members(flat_id, include_requests=g.membership.is_admin)
     return render_template(
         "pages/flats/detail.html",
         flat=g.flat,
-        members=members,
+        members=[item for item in memberships if item.status is MembershipStatus.ACTIVE],
+        pending_requests=sum(item.status is MembershipStatus.PENDING for item in memberships),
         membership=g.membership,
-        leave_form=EmptyActionForm(),
+        today=today,
+        calendar=CalendarService().month(flat_id, month, today),
+        # Miesiąc w linkach i formularzach tylko, gdy wybrano inny niż bieżący.
+        month_key=month.key if http_request.args.get("month") else None,
+        summary=task_service.summary(flat_id, current_user.id, today),
+        tasks=tasks,
+        task_groups=group_by_display_status(tasks, today),
+        list_filter=list_filter,
+        filter_options=TASK_LIST_FILTERS,
+        empty_title=empty_title,
+        empty_text=empty_text,
     )
 
 

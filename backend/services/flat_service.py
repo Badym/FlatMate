@@ -8,6 +8,7 @@ from datetime import timedelta
 from sqlalchemy.exc import IntegrityError
 
 from backend.audit import audit_event
+from backend.core import clock
 from backend.core.extensions import db
 from backend.core.constants import INVITE_VALIDITY_DAYS
 from backend.models import (
@@ -27,6 +28,7 @@ from backend.repositories import (
     UserRepository,
 )
 from backend.security.tokens import hash_token, new_invite_token
+from backend.services.recurrence_service import RecurrenceService
 
 
 class HousingActionError(Exception):
@@ -67,6 +69,8 @@ class FlatSummary:
     role: MemberRole
     members: list[User]
     open_tasks: int
+    my_tasks: int
+    overdue_tasks: int
 
     @property
     def is_admin(self) -> bool:
@@ -82,17 +86,27 @@ class FlatService:
         self._users = UserRepository()
 
     def list_for_user(self, user_id: int) -> list[FlatSummary]:
-        """Mieszkania, w których użytkownik jest aktywnym członkiem, z członkami i liczbą zadań."""
+        """Mieszkania, w których użytkownik jest aktywnym członkiem, z członkami i liczbą zadań.
+
+        Przed liczeniem uzupełnia wystąpienia serii, tak jak strona mieszkania, żeby
+        liczniki na liście mieszkań były takie same jak po wejściu do mieszkania.
+        """
+        today = clock.today()
+        recurrences = RecurrenceService(tasks=self._tasks, memberships=self._memberships)
         summaries = []
         for flat in self._flats.list_for_user(user_id):
+            recurrences.ensure_occurrences(flat.id, today)
             memberships = self._memberships.list_active(flat.id)
             role = next(m.role for m in memberships if m.user_id == user_id)
+            mine, _pool, overdue = self._tasks.count_summary(flat.id, user_id, today)
             summaries.append(
                 FlatSummary(
                     flat=flat,
                     role=role,
                     members=[m.user for m in memberships],
                     open_tasks=self._tasks.count_open(flat.id),
+                    my_tasks=mine,
+                    overdue_tasks=overdue,
                 )
             )
         return summaries

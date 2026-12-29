@@ -200,7 +200,7 @@ Konta, mieszkania i zdjęcia przetrwają `docker compose down` i restart kompute
 Tryb z automatycznym przeładowaniem kodu po każdej zmianie pliku. Pod http://localhost:8000/_ui/ jest wtedy biblioteka komponentów interfejsu.
 
 ```powershell
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+docker compose -f compose.yaml -f compose.dev.yaml up --build
 ```
 
 Testy na osobnej, tymczasowej bazie PostgreSQL, tak jak w CI:

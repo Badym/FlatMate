@@ -17,7 +17,7 @@ import pytest
 from flask.testing import FlaskClient
 
 from backend.core.extensions import db
-from backend.models import MemberRole, Membership, MembershipStatus, Task
+from backend.models import MemberRole, Membership, MembershipStatus, Task, TaskStatus
 from backend.repositories import UserRepository
 
 pytestmark = pytest.mark.integration
@@ -73,9 +73,12 @@ def _task_data(title: str, task_type_id: int, due_date: date, assignee_id: int |
 
 
 def _task_list(client: FlaskClient, flat_id: int, list_filter: str) -> str:
-    response = client.get(f"/flats/{flat_id}/tasks", query_string={"filter": list_filter})
+    """Lista zadań ze strony mieszkania z filtrem (sekcja #zadania, bez kalendarza)."""
+    response = client.get(f"/flats/{flat_id}", query_string={"filter": list_filter})
     assert response.status_code == 200
-    return response.get_data(as_text=True)
+    section = re.search(r'<section[^>]*id="zadania".*?</section>', response.get_data(as_text=True), re.DOTALL)
+    assert section is not None
+    return section.group(0)
 
 
 def test_new_user_registers_logs_in_again_and_updates_profile(client, app_ctx, test_password) -> None:
@@ -213,3 +216,117 @@ def test_admin_hands_over_flat_and_leaves_with_tasks_returned_to_pool(
     assert roommate.get(f"/flats/{flat_id}/invites").status_code == 200
     assert "Sprzątanie łazienki" in _task_list(roommate, flat_id, "pool")
     assert db.session.query(Task).one().assignee_id is None
+
+
+def test_roommate_takes_task_from_pool_and_marks_it_done(
+    app, app_ctx, default_task_types, test_password
+) -> None:
+    admin, roommate = app.test_client(), app.test_client()
+    _register(admin, "Ola", "ola@example.com", test_password)
+    flat_id = _create_flat(admin, "Mieszkanie")
+    invite_link = _invite_link(admin, flat_id)
+    _register(roommate, "Kuba", "kuba@example.com", test_password)
+    roommate.post(invite_link)
+    admin.post(_member_action(admin, flat_id, "approve"))
+    admin.post(
+        f"/flats/{flat_id}/tasks/new",
+        data=_task_data(
+            "Kupić środki czystości", default_task_types[0].id, date.today() + timedelta(days=1), None
+        ),
+    )
+    task = db.session.query(Task).one()
+    pool_list = _task_list(roommate, flat_id, "pool")
+    assert "Kupić środki czystości" in pool_list
+
+    claim_button = re.search(rf'action="(/flats/{flat_id}/tasks/{task.id}/claim)"', pool_list)
+    assert claim_button is not None
+    taken = roommate.post(claim_button.group(1), data={"filter": "pool"}, follow_redirects=True)
+    assert "Zadanie jest Twoje." in taken.get_data(as_text=True)
+    my_list = _task_list(roommate, flat_id, "mine")
+    assert "Kupić środki czystości" in my_list
+    assert "Kupić środki czystości" not in _task_list(admin, flat_id, "pool")
+
+    done_button = re.search(rf'action="(/flats/{flat_id}/tasks/{task.id}/done)"', my_list)
+    assert done_button is not None
+    finished = roommate.post(done_button.group(1), data={"filter": "done"}, follow_redirects=True)
+    assert "Zadanie oznaczone jako wykonane." in finished.get_data(as_text=True)
+    assert "Kupić środki czystości" in _task_list(admin, flat_id, "done")
+    assert "Kupić środki czystości" not in _task_list(roommate, flat_id, "mine")
+    assert (task.status, task.done_by_id) == (TaskStatus.DONE, _user_id("kuba@example.com"))
+
+
+def test_weekly_rotation_hands_the_task_to_the_next_person(
+    app, app_ctx, default_task_types, test_password
+) -> None:
+    admin, roommate = app.test_client(), app.test_client()
+    _register(admin, "Ola", "ola@example.com", test_password)
+    flat_id = _create_flat(admin, "Mieszkanie")
+    invite_link = _invite_link(admin, flat_id)
+    _register(roommate, "Kuba", "kuba@example.com", test_password)
+    roommate.post(invite_link)
+    admin.post(_member_action(admin, flat_id, "approve"))
+    ola, kuba = _user_id("ola@example.com"), _user_id("kuba@example.com")
+
+    created = admin.post(
+        f"/flats/{flat_id}/tasks/new",
+        data={
+            "title": "Sprzątanie łazienki",
+            "task_type_id": str(default_task_types[0].id),
+            "due_date": date.today().isoformat(),
+            "recurrence": "weekly",
+            "assignee_id": "rotation",
+            "rotation_member_ids": [str(kuba), str(ola)],
+        },
+        follow_redirects=True,
+    )
+    assert "Dodano serię zadań." in created.get_data(as_text=True)
+    occurrences = (
+        db.session.query(Task)
+        .filter(Task.parent_task_id.is_not(None))
+        .order_by(Task.occurrence_index)
+        .all()
+    )
+    assert [o.assignee_id for o in occurrences[:3]] == [kuba, ola, kuba]
+    assert "Sprzątanie łazienki" in _task_list(roommate, flat_id, "mine")
+    assert "Sprzątanie łazienki" in _task_list(admin, flat_id, "mine")
+
+    roommate.post(f"/flats/{flat_id}/tasks/{occurrences[0].id}/done")
+
+    assert "Sprzątanie łazienki" in _task_list(roommate, flat_id, "done")
+    db.session.expire_all()
+    assert occurrences[0].status is TaskStatus.DONE
+    assert occurrences[1].assignee_id == ola
+    assert occurrences[2].assignee_id == kuba
+
+
+def test_flat_page_calendar_shows_tasks_and_leads_to_next_month(
+    client, app_ctx, default_task_types, test_password
+) -> None:
+    _register(client, "Ola", "ola@example.com", test_password)
+    flat_id = _create_flat(client, "Mieszkanie")
+    client.post(
+        f"/flats/{flat_id}/tasks/new",
+        data=_task_data("Podlać kwiaty", default_task_types[0].id, date.today(), _user_id("ola@example.com")),
+    )
+    client.post(
+        f"/flats/{flat_id}/tasks/new",
+        data={
+            "title": "Wynieść śmieci",
+            "task_type_id": str(default_task_types[0].id),
+            "due_date": date.today().isoformat(),
+            "recurrence": "weekly",
+            "assignee_id": "pool",
+        },
+    )
+
+    page = client.get(f"/flats/{flat_id}").get_data(as_text=True)
+    assert "Podlać kwiaty" in page
+    assert "Wynieść śmieci" in page
+
+    next_link = re.search(r'href="([^"]*\?month=\d{4}-\d{2})(#[\w-]+)?"[^>]*aria-label="Następny miesiąc"', page)
+    assert next_link is not None
+    # Po zmianie miesiąca strona przewija się do kalendarza, a nie na górę.
+    assert next_link.group(2) == "#kalendarz"
+    next_page = client.get(next_link.group(1).replace("&amp;", "&"))
+    assert next_page.status_code == 200
+    assert "Wynieść śmieci" in next_page.get_data(as_text=True)

@@ -30,7 +30,7 @@ Oznaczenia: **FR-x** to wymaganie funkcjonalne, **SR-x** to wymaganie bezpiecze�
 | D-13 | Sesje | bez opcji „zapamiętaj mnie”; `User.session_token` zwracany przez `get_id()`, zmieniany przy wylogowaniu i zmianie hasła | sesja Flaska jest w ciasteczku po stronie klienta, więc `session.clear()` nie unieważnia skradzionej kopii; ceną jest wylogowanie na wszystkich urządzeniach |
 | D-14 | Enumeracja kont | rejestracja ujawnia, że e-mail jest zajęty; **akceptujemy to jako ryzyko szczątkowe**, ograniczone limitem na `/register` i opisane w modelu zagrożeń | bez weryfikacji e-mailem nie da się tego ukryć |
 | D-15 | Migracje | **Flask-Migrate (Alembic)**: `uv run flask --app wsgi db migrate` tworzy migrację, kontener uruchamia `db upgrade` przy starcie; dane testowe odtwarza `flask seed-demo` | baza PostgreSQL trzyma dane w wolumenie Dockera, więc zmiany schematu potrzebują migracji |
-| D-16 | Baza i wdrożenie | **PostgreSQL 17 w Dockerze** (`docker-compose.yml`, port tylko na `127.0.0.1`); obraz aplikacji: gunicorn (1 proces, kilka wątków), użytkownik bez roota, system plików tylko do odczytu; za reverse proxy z HTTPS; host do potwierdzenia w etapie 9 (np. Render albo VPS z Caddy) | SR-3 wymaga HTTPS (`Secure`, HSTS); jeden proces oznacza wspólne liczniki limitera w pamięci |
+| D-16 | Baza i wdrożenie | **PostgreSQL 17 w Dockerze** (`compose.yaml`, port tylko na `127.0.0.1`); obraz aplikacji: gunicorn (1 proces, kilka wątków), użytkownik bez roota, system plików tylko do odczytu; za reverse proxy z HTTPS; host do potwierdzenia w etapie 9 (np. Render albo VPS z Caddy) | SR-3 wymaga HTTPS (`Secure`, HSTS); jeden proces oznacza wspólne liczniki limitera w pamięci |
 | D-17 | Czas | znaczniki czasu w UTC; terminy zadań (`due_date`) jako `Date` | proste porównania wygasania zaproszeń i blokad |
 | D-18 | Zależności | **uv**: `pyproject.toml` + `uv.lock` (zamiast `requirements.txt`); grupa `dev` dla testów i skanerów; `uv sync --locked` w Dockerze i CI | powtarzalne wersje z lockfile'a (T-12), jedno narzędzie do Pythona i zależności |
 | D-19 | Architektura | dwa katalogi główne: `backend/` i `frontend/`; w backendzie warstwy MVC: `controllers` (endpointy) → `services` (logika, transakcje) → `repositories` (zapytania ORM) → `models`, obok `forms` (walidacja), `security`, `core` (konfiguracja, rozszerzenia, stałe) i `migrations`; jedna aplikacja Flask renderująca widok z `frontend/` (bez osobnego API i SPA) | kontroler nie dotyka bazy, repozytorium nie zatwierdza transakcji; łatwe testy warstw |
@@ -46,6 +46,9 @@ Oznaczenia: **FR-x** to wymaganie funkcjonalne, **SR-x** to wymaganie bezpiecze�
 | D-29 | Awatary | pliki statyczne `frontend/static/uploads/avatars/` z losową 128-bitową nazwą, w Dockerze osobny wolumen; każdy obraz dekodowany i zapisywany od nowa (PNG/JPEG, 256×256, bez metadanych) | prosto i bez osobnej trasy; nazwa nie do zgadnięcia, a treść pliku zawsze pochodzi z Pillow |
 | D-30 | Adresy kont demo i testów | demo: `@flatmate.example`, testy: `@example.com` | domeny zarezerwowane (RFC 2606); `.test` odpada, bo email-validator odrzuca ją jako domenę specjalnego użytku |
 | D-31 | Bez punktów i rankingu | aplikacja nie liczy punktów; kolumny `task_types.default_points` i `tasks.points` usuwa migracja `6149f4a785f5`; diagram B (PNG) nadal pokazuje „oznaczenie + punkty” | prostszy interfejs i mniej pól w formularzach zadań |
+| D-32 | Strefa czasowa dat | „dziś” i „zaległe” liczone w strefie mieszkańców: `core/clock.py` (`clock.today()`), ustawienie `APP_TIMEZONE` (domyślnie `Europe/Warsaw`, w testach `UTC`); zależność `tzdata` | zadanie nie staje się zaległe o pierwszej w nocy czasu polskiego; na Windowsie bez Dockera nie ma systemowej bazy stref |
+| D-33 | Kalendarz i lista na stronie mieszkania | `GET /flats/<id>?month=RRRR-MM&filter=…` pokazuje liczniki, kalendarz miesiąca i zwijaną listę zadań; dawny adres `/flats/<id>/tasks` przekierowuje tam z filtrem | jedno miejsce pracy z zadaniami zamiast trzech ekranów (pulpit, kalendarz, lista) |
+| D-34 | Edycja serii | zmiany obejmują niewykonane wystąpienia od dziś i zachowują terminy wzięte z puli albo przypisane przez admina; zmiana daty startu lub częstotliwości zaczyna serię od nowa (formularz o tym uprzedza), a dotychczasowe wystąpienia zostają jako zwykłe zadania (historia i zaległe); pojedynczego wystąpienia nie edytuje się osobno; członek może zapisać swoje zadanie lub serię z przypisaniem ustawionym przez admina, jeśli go nie zmienia | numery wystąpień przestałyby pasować do terminów; edycja całej serii jest prostsza i przewidywalna |
 
 ---
 
@@ -118,6 +121,7 @@ FlatMate/
 │       ├── vendor/              *  Bootstrap, Bootstrap Icons, Inter
 │       └── uploads/                awatary, w .gitignore (etap 4, wolumen Dockera)
 ├── docker/entrypoint.sh         *  db upgrade + start gunicorna
+├── docker/scan.sh               *  skan uruchomionego kontenera (Trivy)
 ├── scripts/check_templates.py   *  kontrola szablonów w CI (|safe, Markup, inline JS/style)
 ├── tests/                       *  pytest; conftest.py wspólny
 │   ├── backend/                 *  konfiguracja, strony i healthcheck, nagłówki, błędy, formularze, repozytoria
@@ -125,9 +129,9 @@ FlatMate/
 │   └── scripts/                 *  skrypt kontroli szablonów
 ├── .github/                     *  workflows/ci.yml, dependabot.yml
 ├── .zap/automation.yaml            plan skanu ZAP z logowaniem (etap 9)
-├── Dockerfile                   *  etapy base → test → runtime (uv sync --locked)
-├── docker-compose.yml           *  web + db (PostgreSQL 17), profil test: tests + db-test
-├── docker-compose.dev.yml       *  nakładka dev: flask run --debug z kodem z dysku
+├── Dockerfile                   *  etapy base (uv sync --locked) → test, osobny runtime
+├── compose.yaml                 *  web + db (PostgreSQL 17), profil test: tests + db-test, profil scan: Trivy
+├── compose.dev.yaml             *  nakładka dev: flask run --debug z kodem z dysku
 ├── .env.example                 *  wzór bez prawdziwych sekretów
 ├── pyproject.toml, uv.lock      *  zależności i konfiguracja narzędzi (D-18)
 └── wsgi.py                      *  punkt wejścia (gunicorn, flask CLI)
@@ -212,6 +216,7 @@ Token: `secrets.token_urlsafe(32)`. W bazie trzymamy tylko jego hash, więc wyci
 | done_at / done_by_id | DateTime / FK → user | kto kliknął „Wykonane” |
 | recurrence | Enum(`none`, `daily`, `weekly`, `monthly`) | FR-7 |
 | assignment_mode | Enum(`fixed`, `rotation`, `pool`) | FR-7 |
+| assigned_manually | Boolean | osoba ustawiona ręcznie („Biorę” albo admin), a nie z szablonu serii; edycja serii jej nie zmienia (D-34) |
 
 Rodzaj wiersza:
 - `parent_task_id IS NULL` i `recurrence = none` → **zadanie jednorazowe**,
@@ -236,7 +241,7 @@ Rodzaj wiersza:
 - `ensure_occurrences(flat, horizon=dziś + 28 dni)` zapisuje brakujące wystąpienia do horyzontu. Wywołują ją pulpit, lista zadań i kalendarz. `UniqueConstraint(parent_task_id, occurrence_index)` chroni przed duplikatami przy równoległych żądaniach (`IntegrityError` jest przechwytywany).
 - Kalendarz poza horyzontem pokazuje wystąpienia wyliczone funkcją `occurrence`, ale niezapisane w bazie (oznaczone jako „planowane”).
 - Zaległe wystąpienia zostają otwarte i oznaczone jako zaległe. Nie wstrzymują kolejnych, więc rotacja idzie dalej.
-- Edycja szablonu usuwa niewykonane wystąpienia z terminem ≥ dziś i generuje je od nowa. Wykonane i zaległe zostają.
+- Edycja szablonu bez zmiany daty startu i częstotliwości aktualizuje niewykonane wystąpienia z terminem ≥ dziś (tytuł, opis, typ, osoba). Osoba jest liczona od nowa z szablonu, chyba że ustawiono ją ręcznie (`assigned_manually`: „Biorę” albo przypisanie przez admina), więc termin wzięty z puli albo przypisany przez admina ją zachowuje. Szablon jest blokowany na czas edycji (`SELECT … FOR UPDATE`), więc dwa równoczesne zapisy tej samej serii idą po kolei. Zmiana daty startu lub częstotliwości usuwa niewykonane wystąpienia z terminem ≥ dziś i zaczyna serię od nowa (D-34). Wykonane i zaległe zostają.
 - Usunięcie serii usuwa szablon i jego niewykonane wystąpienia. Wykonane zostają z `parent_task_id = NULL`, żeby nie zniknęła historia wykonanych zadań.
 
 ### 3.2 Odejście lub usunięcie członka (`services/membership.py`)
@@ -244,7 +249,7 @@ Rodzaj wiersza:
 `remove_member(membership)` w jednej transakcji, wspólne dla „opuść mieszkanie” i „usuń członka”:
 1. usuwa osobę z `rotation_member`; pusta rotacja zmienia tryb serii na `pool`,
 2. szablony `fixed` przypisane do tej osoby przechodzą w tryb `pool`,
-3. niewykonane wystąpienia z terminem ≥ dziś w zmienionych seriach są generowane od nowa (przy zmianie *n* kolejka rotacji się przesuwa, co świadomie akceptujemy),
+3. niewykonane wystąpienia z terminem ≥ dziś w zmienionych seriach dostają osoby z nowej kolejki (przy zmianie *n* kolejka rotacji się przesuwa, co świadomie akceptujemy); terminy przypisane ręcznie innym osobom zostają,
 4. pozostałe niewykonane zadania przypisane do tej osoby wracają do puli (`assignee_id = NULL`),
 5. usuwa wiersz `membership`. Wykonane zadania zostają jako historia.
 
@@ -284,7 +289,7 @@ Strona profilu ma trzy niezależne formularze z prefiksami (`profile-`, `passwor
 | --- | --- | --- | --- |
 | GET | `/flats` | „Moje mieszkania” | zalogowany |
 | GET/POST | `/flats/new` | utworzenie, twórca = admin (FR-3) | zalogowany |
-| GET | `/flats/<id>` | pulpit: moje zadania, pula, zaległe | członek |
+| GET | `/flats/<id>` | strona mieszkania: liczniki (moje, do wzięcia, zaległe), kalendarz miesiąca (`?month=`) i lista zadań z filtrami (`?filter=`), D-33 | członek |
 | POST | `/flats/<id>/leave` | opuszczenie; admin dostaje komunikat o przekazaniu roli, a jedyny członek trafia do potwierdzenia usunięcia mieszkania (D-11) | członek |
 | GET | `/flats/<id>/members` | lista członków i prośby | członek (akcje: admin) |
 | POST | `/flats/<id>/members/<mid>/approve` | akceptacja, tylko `pending` (FR-4) | admin |
@@ -299,19 +304,19 @@ Strona profilu ma trzy niezależne formularze z prefiksami (`profile-`, `passwor
 ### tasks
 | Metoda | URL | Opis | Rola |
 | --- | --- | --- | --- |
-| GET | `/flats/<id>/tasks` | lista z filtrami (moje / pula / wszystkie / zaległe / wykonane) | członek |
+| GET | `/flats/<id>/tasks` | przekierowanie na stronę mieszkania z tym samym filtrem (D-33) | członek |
 | GET/POST | `/flats/<id>/tasks/new` | nowe zadanie lub seria (FR-6, FR-7) | członek: dla siebie lub do puli; inna osoba lub rotacja z innymi → admin (D-8) |
 | GET/POST | `/flats/<id>/tasks/<tid>/edit` | edycja zadania lub szablonu serii | autor lub admin; zmiana osoby na inną niż autor → admin |
 | POST | `/flats/<id>/tasks/<tid>/delete` | usunięcie zadania lub serii (sekcja 3.1) | autor lub admin |
 | POST | `/flats/<id>/tasks/<tid>/claim` | „Biorę” z puli (FR-8), warunkowy UPDATE | członek |
 | POST | `/flats/<id>/tasks/<tid>/assign` | przypisanie osoby | admin |
 | POST | `/flats/<id>/tasks/<tid>/done` | oznaczenie wykonania, warunkowy UPDATE; zadanie bez osoby → komunikat (D-9) | przypisany lub admin |
-| GET/POST | `/flats/<id>/task-types` | typy zadań mieszkania | admin |
+| GET/POST | `/flats/<id>/task-types` | typy zadań mieszkania (jeszcze niezrobione; są typy globalne) | admin |
 
 ### calendar
 | Metoda | URL | Opis |
 | --- | --- | --- |
-| GET | `/flats/<id>/calendar?month=YYYY-MM` | siatka miesiąca renderowana po stronie serwera (FR-9): zapisane wystąpienia oraz wyliczone „planowane” poza horyzontem; kolor = klasa `.u-color-N` |
+| GET | `/flats/<id>?month=YYYY-MM` (D-33) | siatka miesiąca renderowana po stronie serwera (FR-9): zapisane wystąpienia oraz wyliczone „planowane” poza horyzontem; kolor = klasa `.u-color-N` |
 
 Kalendarz robimy bez zewnętrznej biblioteki JS, żeby utrzymać prosty CSP. Siatkę generuje moduł `calendar` z biblioteki standardowej. Parametr `month` przechodzi walidację formatu i zakresu (np. ±24 miesiące), żeby nie generować dowolnie dużych wyliczeń.
 
@@ -342,8 +347,8 @@ Kalendarz robimy bez zewnętrznej biblioteki JS, żeby utrzymać prosty CSP. Sia
 | Awatary | `MAX_CONTENT_LENGTH = 2 MB`; Pillow: `Image.open` + `verify()`, potem **ponowne otwarcie** (po `verify()` obiekt nie nadaje się do użycia); format ∈ {PNG, JPEG} sprawdzany po zawartości; `Image.MAX_IMAGE_PIXELS` ≈ 16 Mpx i `DecompressionBombWarning` traktowane jako błąd; zmniejszenie do 256×256 i ponowny zapis (usuwa metadane i ewentualny payload); nazwa `secrets.token_hex(16) + ext`; usunięcie starego pliku | SR-9, T-10 |
 | Logi bezpieczeństwa | `audit.py`, logger `flatmate.security` (JSON na stdout): nieudane i udane logowania, blokady kont, wylogowanie, zmiana hasła, zaproszenia, prośby, akceptacje, odrzucenia, usunięcia członków, przekazanie roli, usunięcie mieszkania, odrzucone uploady, odmowy dostępu 403/404 na trasach mieszkań. Zapisujemy ID użytkownika i IP; **nigdy** haseł, tokenów ani ciasteczek | OWASP A09 |
 | Sekrety | `SECRET_KEY` z `.env` (python-dotenv); aplikacja **nie startuje**, gdy w prod brakuje klucza; `DEBUG=False` domyślnie; `.env.example` w repo; gitleaks w CI | SR-10, T-11 |
-| Zależności | przypięte wersje, pip-audit w CI, Dependabot co tydzień | T-12 |
-| Baza | PostgreSQL w osobnym kontenerze z wolumenem; port wystawiony tylko na `127.0.0.1`; hasło bazy z `.env`; kontener aplikacji tylko do odczytu, bez uprawnień (`cap_drop: ALL`, `no-new-privileges`) | T-04 |
+| Zależności | przypięte wersje, pip-audit i skan uruchomionego kontenera (Trivy) w CI, Dependabot co tydzień | T-12 |
+| Baza | PostgreSQL w osobnym kontenerze z wolumenem; port wystawiony tylko na `127.0.0.1`; hasło bazy z `.env`; oba kontenery bez roota i bez uprawnień (`cap_drop: ALL`, `no-new-privileges`), z limitami pamięci, procesora i procesów; kontener aplikacji tylko do odczytu | T-04 |
 | Strony błędów | własne 400/403/404/413/429/500 bez stack trace'ów | T-11 |
 
 ---
@@ -390,7 +395,7 @@ Cel pokrycia: **≥ 80%** (`pytest --cov=backend --cov-fail-under=80`).
 
 ## 8. CI/CD – GitHub Actions (diagram C)
 
-`.github/workflows/ci.yml`, uruchamiany na `pull_request` i `push` do `main`, z równoległymi jobami:
+`.github/workflows/ci.yml`, uruchamiany na każdy `pull_request` i `push` na dowolną gałąź (poza `dependabot/**`, które sprawdza ich pull request), z równoległymi jobami:
 
 Każdy job instaluje zależności przez `astral-sh/setup-uv` i `uv sync --locked`.
 
@@ -401,16 +406,16 @@ Każdy job instaluje zależności przez `astral-sh/setup-uv` i `uv sync --locked
 | pip-audit | `uv export --frozen --no-dev` → `uv run pip-audit --strict --require-hashes -r …` (dokładnie wersje z `uv.lock`) | tak |
 | gitleaks | `gitleaks/gitleaks-action` | tak |
 | templates | `uv run --no-project python scripts/check_templates.py`: błąd przy `|safe`, `Markup(`, inline `<script>` bez `src`, atrybutach `on*=`, `style=` i adresach `javascript:` | tak |
-| docker | budowa obrazu `runtime` (`docker/build-push-action`, bez publikacji) | tak |
+| container | po wszystkich powyższych: budowa obrazu `runtime` (bez publikacji), start przez `compose.yaml`, sprawdzenie ograniczeń i skan uruchomionego kontenera Trivy (`docker/scan.sh`); blokuje przy `HIGH`, `CRITICAL` i sekretach | tak |
 | zap (DAST) | po merge do `main`: `docker compose up` (migracje przy starcie), `flask seed-demo` z losowym hasłem konta demo generowanym w jobie, aplikacja w tle przez gunicorn; ZAP Automation Framework (`.zap/automation.yaml`): logowanie formularzem (`csrf_token` dodany do listy tokenów anty-CSRF w ZAP), spider, skan pasywny i baseline; raport HTML jako artefakt | nie (raport) |
 
 Jeśli skan z logowaniem okaże się zbyt kosztowny w konfiguracji, zostaje sam baseline bez logowania. Wtedy w raporcie opisujemy ograniczenie: ZAP widzi tylko strony publiczne (logowanie i rejestrację).
 
-`.github/dependabot.yml`: ekosystemy `uv`, `github-actions` i `docker`, co tydzień.
+`.github/dependabot.yml`: ekosystemy `uv`, `github-actions`, `docker` i `docker-compose`, co tydzień.
 
 Ochrona gałęzi `main` w ustawieniach repo: wymagane zielone checki i PR. Ustawia ją właściciel repozytorium ręcznie.
 
-`Dockerfile` (od etapu 2): `python:3.13-slim` + uv, etapy `base` → `test` → `runtime`; w obrazie produkcyjnym użytkownik bez roota, `HEALTHCHECK` na `/ready`, `gunicorn --workers 1 --threads 4 --no-control-socket wsgi:app` (D-16). `/health` jest liveness probe (HTTP 200, bez zależności od bazy), a `/ready` sprawdza połączenie z bazą. W etapie 9 dochodzi wolumen na awatary i konfiguracja proxy z HTTPS.
+`Dockerfile` (od etapu 2): `python:3.13-alpine` + uv, etapy `base` → `test` oraz osobny `runtime`, który dostaje z `base` tylko gotowe zależności; w obrazie produkcyjnym użytkownik bez roota, bez `pip` i `uv`, `HEALTHCHECK` na `/ready`, `gunicorn --workers 1 --threads 4 --no-control-socket wsgi:app` (D-16). `/health` jest liveness probe (HTTP 200, bez zależności od bazy), a `/ready` sprawdza połączenie z bazą. W etapie 9 dochodzi wolumen na awatary i konfiguracja proxy z HTTPS.
 
 ---
 
@@ -425,9 +430,9 @@ Każdy etap to osobna gałąź i PR przechodzący przez CI. Po wspólnym etapie 
 | **3. Fundament** (zrobione) | razem, krótko | wszystkie modele z sekcji 3 (kaskady, ograniczenia) i pierwsza migracja Alembica, `flask seed-demo`, typy domyślne, dekoratory `@flat_member_required` / `@flat_admin_required`, helpery walidacji przynależności, `audit.py`, fixture'y testowe z logowaniem przez sesję, szkielet `release_member_tasks`, aktualizacja diagramu bazy | obie ścieżki mogą pracować niezależnie |
 | **4. Auth + profil** (zrobione) | A | rejestracja, logowanie z limiterem i blokadą konta, `session_token`, wylogowanie, `is_safe_next`, profil z paletą kolorów, zmiana hasła, awatary | FR-1, FR-2; SR-1, 2, 3, 9 |
 | **5. Mieszkania i członkowie** (zrobione) | A | tworzenie, pulpit, zaproszenia, prośby, akceptacja, odrzucenie, usuwanie, przekazanie roli, opuszczenie, usunięcie mieszkania, `remove_member` | FR-3, 4, 5; SR-4, 8; testy IDOR i eskalacji |
-| **6. Zadania** | B | CRUD zadań jednorazowych, typy, pula, „Biorę”, przypisanie, wykonanie (warunkowe UPDATE), walidacja ID z formularzy | FR-6, FR-8 |
-| **7. Zadania cykliczne** | B | `services/recurrence.py`, szablony i wystąpienia, tryby fixed / rotation / pool, `rotation_member`, implementacja `release_member_tasks` | FR-7, testy rotacji |
-| **8. Kalendarz** | B | widok miesiąca, nawigacja, wystąpienia planowane, kolory użytkowników | FR-9 |
+| **6. Zadania** (zrobione) | B | CRUD zadań jednorazowych, typy, pula, „Biorę”, przypisanie, wykonanie (warunkowe UPDATE), walidacja ID z formularzy | FR-6, FR-8 |
+| **7. Zadania cykliczne** (zrobione) | B | `services/recurrence.py`, szablony i wystąpienia, tryby fixed / rotation / pool, `rotation_member`, implementacja `release_member_tasks` | FR-7, testy rotacji |
+| **8. Kalendarz** (zrobione) | B | widok miesiąca, nawigacja, wystąpienia planowane, kolory użytkowników | FR-9 |
 | **9. Utwardzenie, DAST, wdrożenie** | A (review B) | przegląd CSP i szablonów, wolumen na awatary, `ProxyFix` za proxy, wybór hosta z HTTPS (D-16), ZAP z logowaniem, poprawki z raportu, pokrycie ≥ 80% | raport ZAP, raport Bandit, działająca instancja |
 | **10. Dokumentacja końcowa** | razem | instrukcja uruchomienia w README, zrzuty ekranu, opis wyników skanów, aktualizacja modelu zagrożeń: status kontroli i ryzyka szczątkowe (enumeracja przy rejestracji, celowa blokada cudzego konta, wylogowanie na wszystkich urządzeniach, przesuwanie kolejki rotacji) | gotowe do oddania |
 
@@ -445,7 +450,7 @@ Instrukcja krok po kroku jest w [README.md](../README.md#uruchomienie). W skróc
 ```bash
 cp .env.example .env                                            # uzupełnić SECRET_KEY i POSTGRES_PASSWORD
 docker compose up --build                                       # aplikacja + PostgreSQL, http://localhost:8000
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build   # tryb dev z przeładowaniem
+docker compose -f compose.yaml -f compose.dev.yaml up --build   # tryb dev z przeładowaniem
 docker compose --profile test run --rm tests                    # testy na PostgreSQL
 docker compose up -d db-test && uv run pytest                   # testy lokalnie na bazie testowej PostgreSQL
 uv run flask --app wsgi db migrate -m "opis zmiany"             # nowa migracja po zmianie modeli
@@ -496,3 +501,4 @@ uv run flask --app wsgi db migrate -m "opis zmiany"             # nowa migracja 
 - **v7 (2026-10-23):** testy wyłącznie na PostgreSQL (D-26): baza `db-test` dostępna lokalnie, usunięte obejścia dla SQLite z kodu i migracji.
 - **v8 (2026-10-23):** etap 4 zrobiony: rejestracja, logowanie z limitem na IP i blokadą konta, wylogowanie z rotacją tokenu, bezpieczne `next`, profil (nazwa, kolor, hasło, awatar), lista mieszkań, menu użytkownika; decyzje D-27–D-30.
 - **v9 (2026-10-28):** uproszczenie interfejsu: krótsze teksty na stronie głównej, w logowaniu, rejestracji, profilu i liście mieszkań, bez sekcji o bezpieczeństwie na stronie głównej; punkty i ranking usunięte z aplikacji (D-31), w bibliotece komponentów ranking zastąpiła lista członków; pliki awatarów zapisywane z prawami 0644.
+- **v10 (2026-12-04):** etapy 6–8 zrobione według [PLAN_KALENDARZ_I_ZADANIA.md](PLAN_KALENDARZ_I_ZADANIA.md): „Biorę”, „Wykonane” i przypisanie przez admina (warunkowe UPDATE), serie z rotacją, stałą osobą albo pulą (`services/recurrence.py`, `RecurrenceService`, pełne `release_member_tasks`), kalendarz miesiąca i strona mieszkania z licznikami i listą zadań, dane demo z seriami; decyzje D-32–D-34; CI na każdy push i pull request.

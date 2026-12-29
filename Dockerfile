@@ -3,7 +3,7 @@
 # ---------------------------------------------------------------------------
 # Etap bazowy: zależności produkcyjne z uv.lock (powtarzalne wersje, T-12)
 # ---------------------------------------------------------------------------
-FROM python:3.13-slim AS base
+FROM python:3.13-alpine AS base
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /bin/uv
 
@@ -17,8 +17,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN groupadd --system flatmate \
-    && useradd --system --gid flatmate --no-create-home --shell /usr/sbin/nologin flatmate
+RUN addgroup -S flatmate \
+    && adduser -S -D -H -u 999 -G flatmate -s /sbin/nologin flatmate
 
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -39,13 +39,30 @@ USER flatmate
 CMD ["pytest", "--cov=backend", "--cov-report=term-missing", "--cov-fail-under=80"]
 
 # ---------------------------------------------------------------------------
-# Etap produkcyjny: tylko kod aplikacji, użytkownik bez uprawnień roota
+# Etap produkcyjny: czysty obraz z kodem aplikacji i jej zależnościami,
+# użytkownik bez uprawnień roota, bez narzędzi do instalowania pakietów
 # ---------------------------------------------------------------------------
-FROM base AS runtime
+FROM python:3.13-alpine AS runtime
 
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /app
+
+# Poprawki bezpieczeństwa systemu; pip i ensurepip nie są potrzebne w działającej
+# aplikacji, a niosą własne kopie bibliotek ze znanymi podatnościami.
+# UID 999: właściciel plików w wolumenie z awatarami, nie zmieniać.
+RUN apk upgrade --no-cache \
+    && python -m pip uninstall --yes --quiet --root-user-action=ignore pip \
+    && rm -r /usr/local/lib/python3.13/ensurepip \
+    && addgroup -S flatmate \
+    && adduser -S -D -H -u 999 -G flatmate -s /sbin/nologin flatmate
+
+COPY --from=base /opt/venv /opt/venv
 COPY backend ./backend
 COPY frontend ./frontend
-# Jedyny zapisywalny katalog aplikacji: awatary (w docker-compose osobny wolumen).
+# Jedyny zapisywalny katalog aplikacji: awatary (w compose.yaml osobny wolumen).
 RUN mkdir -p frontend/static/uploads/avatars && chown -R flatmate:flatmate frontend/static/uploads
 COPY wsgi.py ./
 COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh

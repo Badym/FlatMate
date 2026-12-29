@@ -149,3 +149,8 @@
   border-color: transparent;
   box-shadow: var(--fm-shadow-sm);
 }
+
+/* Filtry, które mogą zawinąć się do kolejnej linii (lista zadań w wąskiej kolumnie). */
+.fm-segmented-wrap {
+  flex-wrap: wrap;
+}

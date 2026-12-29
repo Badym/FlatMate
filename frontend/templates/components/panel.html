@@ -1,0 +1,43 @@
+{#-
+  Zwijany panel: karta z nagłówkiem, którą użytkownik zwija i rozwija kliknięciem. Style: css/components/panel.css
+  Zwijanie robi sam <details> (działa bez JavaScriptu). js/components/panel.js zapamiętuje wybór w ciasteczku,
+  a panel_open() (backend/controllers/panel_state.py) czyta go przy renderowaniu, więc po odświeżeniu nic nie mruga.
+
+  name: nazwa panelu w ciasteczku, same małe litery a–z (ta sama nazwa na innej stronie = ten sam wybór),
+  title, icon: tytuł i ikona Bootstrap Icons; anchor: id sekcji dla linków z kotwicą (np. #zadania),
+  default_open: stan, dopóki użytkownik nie wybierze inaczej; force_open: zawsze otwarty (np. wybrany filtr listy),
+  count: liczba w plakietce przy tytule; subtitle: jedna linia opisu pod tytułem, widoczna też po zwinięciu,
+  meta: dodatki po prawej stronie nagłówka ({% set meta %}…{% endset %}), bez linków i przycisków,
+    bo cały nagłówek jest przyciskiem zwijania,
+  level: poziom nagłówka tytułu (2 na stronie, 3 wewnątrz sekcji).
+  Treść przekazuje się blokiem call:
+    {% call panel("tasks", "Zadania", "bi-list-check", count=5) %}…{% endcall %}
+-#}
+{% macro panel(name, title, icon, anchor=none, default_open=true, force_open=false, count=none, subtitle=none, meta=none, level=2) -%}
+{%- set title_id = "panel-" ~ name ~ "-title" -%}
+<section class="fm-card fm-panel"{% if anchor %} id="{{ anchor }}"{% endif %} aria-labelledby="{{ title_id }}">
+  <details class="fm-panel-details" data-fm-panel="{{ name }}"{{ " open" if force_open or panel_open(name, default_open) }}>
+    <summary class="fm-panel-head">
+      <span class="fm-icon-chip fm-icon-chip-sm"><i class="bi {{ icon }}" aria-hidden="true"></i></span>
+      <span class="fm-panel-heading">
+        <span class="fm-panel-title-row">
+          <h{{ level }} class="fm-panel-title" id="{{ title_id }}">{{ title }}</h{{ level }}>
+          {%- if count is not none %}
+          <span class="fm-badge">{{ count }}</span>
+          {%- endif %}
+        </span>
+        {%- if subtitle %}
+        <span class="fm-panel-subtitle">{{ subtitle }}</span>
+        {%- endif %}
+      </span>
+      {%- if meta %}
+      <span class="fm-panel-meta">{{ meta }}</span>
+      {%- endif %}
+      <i class="bi bi-chevron-down fm-panel-chevron" aria-hidden="true"></i>
+    </summary>
+    <div class="fm-panel-body">
+      {{ caller() }}
+    </div>
+  </details>
+</section>
+{%- endmacro %}

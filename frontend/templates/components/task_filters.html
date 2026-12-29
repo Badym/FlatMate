@@ -1,0 +1,13 @@
+{#-
+  Filtry listy zadań na stronie mieszkania (linki, bez JavaScriptu). Style: .fm-segmented w css/components/button.css
+  options: [(wartość, etykieta), …]; month_key: wybrany miesiąc kalendarza albo None.
+-#}
+{% macro task_filters(options, active, flat_id, month_key=None) -%}
+<nav class="fm-segmented fm-segmented-wrap" aria-label="Filtr zadań">
+  {%- for value, label in options %}
+  <a class="btn{{ ' active' if value == active }}"
+     href="{{ url_for('flats.detail', flat_id=flat_id, month=month_key, filter=value if value != 'all' else None, _anchor='zadania') }}"
+     {%- if value == active %} aria-current="page"{% endif %}>{{ label }}</a>
+  {%- endfor %}
+</nav>
+{%- endmacro %}
