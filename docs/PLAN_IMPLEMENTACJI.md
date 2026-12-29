@@ -30,7 +30,7 @@ Oznaczenia: **FR-x** to wymaganie funkcjonalne, **SR-x** to wymaganie bezpiecze�
 | D-13 | Sesje | bez opcji „zapamiętaj mnie”; `User.session_token` zwracany przez `get_id()`, zmieniany przy wylogowaniu i zmianie hasła | sesja Flaska jest w ciasteczku po stronie klienta, więc `session.clear()` nie unieważnia skradzionej kopii; ceną jest wylogowanie na wszystkich urządzeniach |
 | D-14 | Enumeracja kont | rejestracja ujawnia, że e-mail jest zajęty; **akceptujemy to jako ryzyko szczątkowe**, ograniczone limitem na `/register` i opisane w modelu zagrożeń | bez weryfikacji e-mailem nie da się tego ukryć |
 | D-15 | Migracje | **Flask-Migrate (Alembic)**: `uv run flask --app wsgi db migrate` tworzy migrację, kontener uruchamia `db upgrade` przy starcie; dane testowe odtwarza `flask seed-demo` | baza PostgreSQL trzyma dane w wolumenie Dockera, więc zmiany schematu potrzebują migracji |
-| D-16 | Baza i wdrożenie | **PostgreSQL 17 w Dockerze** (`docker-compose.yml`, port tylko na `127.0.0.1`); obraz aplikacji: gunicorn (1 proces, kilka wątków), użytkownik bez roota, system plików tylko do odczytu; za reverse proxy z HTTPS; host do potwierdzenia w etapie 9 (np. Render albo VPS z Caddy) | SR-3 wymaga HTTPS (`Secure`, HSTS); jeden proces oznacza wspólne liczniki limitera w pamięci |
+| D-16 | Baza i wdrożenie | **PostgreSQL 17 w Dockerze** (`compose.yaml`, port tylko na `127.0.0.1`); obraz aplikacji: gunicorn (1 proces, kilka wątków), użytkownik bez roota, system plików tylko do odczytu; za reverse proxy z HTTPS; host do potwierdzenia w etapie 9 (np. Render albo VPS z Caddy) | SR-3 wymaga HTTPS (`Secure`, HSTS); jeden proces oznacza wspólne liczniki limitera w pamięci |
 | D-17 | Czas | znaczniki czasu w UTC; terminy zadań (`due_date`) jako `Date` | proste porównania wygasania zaproszeń i blokad |
 | D-18 | Zależności | **uv**: `pyproject.toml` + `uv.lock` (zamiast `requirements.txt`); grupa `dev` dla testów i skanerów; `uv sync --locked` w Dockerze i CI | powtarzalne wersje z lockfile'a (T-12), jedno narzędzie do Pythona i zależności |
 | D-19 | Architektura | dwa katalogi główne: `backend/` i `frontend/`; w backendzie warstwy MVC: `controllers` (endpointy) → `services` (logika, transakcje) → `repositories` (zapytania ORM) → `models`, obok `forms` (walidacja), `security`, `core` (konfiguracja, rozszerzenia, stałe) i `migrations`; jedna aplikacja Flask renderująca widok z `frontend/` (bez osobnego API i SPA) | kontroler nie dotyka bazy, repozytorium nie zatwierdza transakcji; łatwe testy warstw |
@@ -121,6 +121,7 @@ FlatMate/
 │       ├── vendor/              *  Bootstrap, Bootstrap Icons, Inter
 │       └── uploads/                awatary, w .gitignore (etap 4, wolumen Dockera)
 ├── docker/entrypoint.sh         *  db upgrade + start gunicorna
+├── docker/scan.sh               *  skan uruchomionego kontenera (Trivy)
 ├── scripts/check_templates.py   *  kontrola szablonów w CI (|safe, Markup, inline JS/style)
 ├── tests/                       *  pytest; conftest.py wspólny
 │   ├── backend/                 *  konfiguracja, strony i healthcheck, nagłówki, błędy, formularze, repozytoria
@@ -128,9 +129,9 @@ FlatMate/
 │   └── scripts/                 *  skrypt kontroli szablonów
 ├── .github/                     *  workflows/ci.yml, dependabot.yml
 ├── .zap/automation.yaml            plan skanu ZAP z logowaniem (etap 9)
-├── Dockerfile                   *  etapy base → test → runtime (uv sync --locked)
-├── docker-compose.yml           *  web + db (PostgreSQL 17), profil test: tests + db-test
-├── docker-compose.dev.yml       *  nakładka dev: flask run --debug z kodem z dysku
+├── Dockerfile                   *  etapy base (uv sync --locked) → test, osobny runtime
+├── compose.yaml                 *  web + db (PostgreSQL 17), profil test: tests + db-test, profil scan: Trivy
+├── compose.dev.yaml             *  nakładka dev: flask run --debug z kodem z dysku
 ├── .env.example                 *  wzór bez prawdziwych sekretów
 ├── pyproject.toml, uv.lock      *  zależności i konfiguracja narzędzi (D-18)
 └── wsgi.py                      *  punkt wejścia (gunicorn, flask CLI)
@@ -346,8 +347,8 @@ Kalendarz robimy bez zewnętrznej biblioteki JS, żeby utrzymać prosty CSP. Sia
 | Awatary | `MAX_CONTENT_LENGTH = 2 MB`; Pillow: `Image.open` + `verify()`, potem **ponowne otwarcie** (po `verify()` obiekt nie nadaje się do użycia); format ∈ {PNG, JPEG} sprawdzany po zawartości; `Image.MAX_IMAGE_PIXELS` ≈ 16 Mpx i `DecompressionBombWarning` traktowane jako błąd; zmniejszenie do 256×256 i ponowny zapis (usuwa metadane i ewentualny payload); nazwa `secrets.token_hex(16) + ext`; usunięcie starego pliku | SR-9, T-10 |
 | Logi bezpieczeństwa | `audit.py`, logger `flatmate.security` (JSON na stdout): nieudane i udane logowania, blokady kont, wylogowanie, zmiana hasła, zaproszenia, prośby, akceptacje, odrzucenia, usunięcia członków, przekazanie roli, usunięcie mieszkania, odrzucone uploady, odmowy dostępu 403/404 na trasach mieszkań. Zapisujemy ID użytkownika i IP; **nigdy** haseł, tokenów ani ciasteczek | OWASP A09 |
 | Sekrety | `SECRET_KEY` z `.env` (python-dotenv); aplikacja **nie startuje**, gdy w prod brakuje klucza; `DEBUG=False` domyślnie; `.env.example` w repo; gitleaks w CI | SR-10, T-11 |
-| Zależności | przypięte wersje, pip-audit w CI, Dependabot co tydzień | T-12 |
-| Baza | PostgreSQL w osobnym kontenerze z wolumenem; port wystawiony tylko na `127.0.0.1`; hasło bazy z `.env`; kontener aplikacji tylko do odczytu, bez uprawnień (`cap_drop: ALL`, `no-new-privileges`) | T-04 |
+| Zależności | przypięte wersje, pip-audit i skan uruchomionego kontenera (Trivy) w CI, Dependabot co tydzień | T-12 |
+| Baza | PostgreSQL w osobnym kontenerze z wolumenem; port wystawiony tylko na `127.0.0.1`; hasło bazy z `.env`; oba kontenery bez roota i bez uprawnień (`cap_drop: ALL`, `no-new-privileges`), z limitami pamięci, procesora i procesów; kontener aplikacji tylko do odczytu | T-04 |
 | Strony błędów | własne 400/403/404/413/429/500 bez stack trace'ów | T-11 |
 
 ---
@@ -405,16 +406,16 @@ Każdy job instaluje zależności przez `astral-sh/setup-uv` i `uv sync --locked
 | pip-audit | `uv export --frozen --no-dev` → `uv run pip-audit --strict --require-hashes -r …` (dokładnie wersje z `uv.lock`) | tak |
 | gitleaks | `gitleaks/gitleaks-action` | tak |
 | templates | `uv run --no-project python scripts/check_templates.py`: błąd przy `|safe`, `Markup(`, inline `<script>` bez `src`, atrybutach `on*=`, `style=` i adresach `javascript:` | tak |
-| docker | budowa obrazu `runtime` (`docker/build-push-action`, bez publikacji) | tak |
+| container | po wszystkich powyższych: budowa obrazu `runtime` (bez publikacji), start przez `compose.yaml`, sprawdzenie ograniczeń i skan uruchomionego kontenera Trivy (`docker/scan.sh`); blokuje przy `HIGH`, `CRITICAL` i sekretach | tak |
 | zap (DAST) | po merge do `main`: `docker compose up` (migracje przy starcie), `flask seed-demo` z losowym hasłem konta demo generowanym w jobie, aplikacja w tle przez gunicorn; ZAP Automation Framework (`.zap/automation.yaml`): logowanie formularzem (`csrf_token` dodany do listy tokenów anty-CSRF w ZAP), spider, skan pasywny i baseline; raport HTML jako artefakt | nie (raport) |
 
 Jeśli skan z logowaniem okaże się zbyt kosztowny w konfiguracji, zostaje sam baseline bez logowania. Wtedy w raporcie opisujemy ograniczenie: ZAP widzi tylko strony publiczne (logowanie i rejestrację).
 
-`.github/dependabot.yml`: ekosystemy `uv`, `github-actions` i `docker`, co tydzień.
+`.github/dependabot.yml`: ekosystemy `uv`, `github-actions`, `docker` i `docker-compose`, co tydzień.
 
 Ochrona gałęzi `main` w ustawieniach repo: wymagane zielone checki i PR. Ustawia ją właściciel repozytorium ręcznie.
 
-`Dockerfile` (od etapu 2): `python:3.13-slim` + uv, etapy `base` → `test` → `runtime`; w obrazie produkcyjnym użytkownik bez roota, `HEALTHCHECK` na `/ready`, `gunicorn --workers 1 --threads 4 --no-control-socket wsgi:app` (D-16). `/health` jest liveness probe (HTTP 200, bez zależności od bazy), a `/ready` sprawdza połączenie z bazą. W etapie 9 dochodzi wolumen na awatary i konfiguracja proxy z HTTPS.
+`Dockerfile` (od etapu 2): `python:3.13-alpine` + uv, etapy `base` → `test` oraz osobny `runtime`, który dostaje z `base` tylko gotowe zależności; w obrazie produkcyjnym użytkownik bez roota, bez `pip` i `uv`, `HEALTHCHECK` na `/ready`, `gunicorn --workers 1 --threads 4 --no-control-socket wsgi:app` (D-16). `/health` jest liveness probe (HTTP 200, bez zależności od bazy), a `/ready` sprawdza połączenie z bazą. W etapie 9 dochodzi wolumen na awatary i konfiguracja proxy z HTTPS.
 
 ---
 
@@ -449,7 +450,7 @@ Instrukcja krok po kroku jest w [README.md](../README.md#uruchomienie). W skróc
 ```bash
 cp .env.example .env                                            # uzupełnić SECRET_KEY i POSTGRES_PASSWORD
 docker compose up --build                                       # aplikacja + PostgreSQL, http://localhost:8000
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build   # tryb dev z przeładowaniem
+docker compose -f compose.yaml -f compose.dev.yaml up --build   # tryb dev z przeładowaniem
 docker compose --profile test run --rm tests                    # testy na PostgreSQL
 docker compose up -d db-test && uv run pytest                   # testy lokalnie na bazie testowej PostgreSQL
 uv run flask --app wsgi db migrate -m "opis zmiany"             # nowa migracja po zmianie modeli

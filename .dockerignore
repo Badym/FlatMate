@@ -9,6 +9,7 @@
 .pytest_cache
 .coverage
 htmlcov
+.scan
 instance
 frontend/static/uploads
 docs
