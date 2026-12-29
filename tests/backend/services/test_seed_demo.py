@@ -7,11 +7,18 @@ import secrets
 import pytest
 from sqlalchemy import func, select
 
+from backend.core import clock
 from backend.core.extensions import db
-from backend.models import Flat, Membership, MemberRole, Task, TaskStatus, User
+from backend.models import AssignmentMode, Flat, Membership, MemberRole, Recurrence, Task, TaskStatus, User
 from backend.repositories import UserRepository
 from backend.security.passwords import verify_password
-from backend.services.demo_seed_service import DEMO_FLAT_NAME, DEMO_TASKS, DEMO_USERS, demo_email
+from backend.services.demo_seed_service import (
+    DEMO_FLAT_NAME,
+    DEMO_SERIES,
+    DEMO_TASKS,
+    DEMO_USERS,
+    demo_email,
+)
 
 DEMO_PASSWORD = secrets.token_urlsafe(16)
 
@@ -46,6 +53,12 @@ def default_task_types(demo_app):
         db.session.commit()
 
 
+def _one_off_tasks() -> list[Task]:
+    return list(db.session.scalars(
+        select(Task).where(Task.parent_task_id.is_(None), Task.recurrence == Recurrence.NONE)
+    ))
+
+
 def test_creates_demo_accounts_flat_and_tasks(demo_app, run) -> None:
     result = run()
 
@@ -54,15 +67,45 @@ def test_creates_demo_accounts_flat_and_tasks(demo_app, run) -> None:
     assert DEMO_PASSWORD not in result.output
     with demo_app.app_context():
         assert _count(User) == len(DEMO_USERS)
-        assert _count(Task) == len(DEMO_TASKS)
+        one_off = _one_off_tasks()
+        assert len(one_off) == len(DEMO_TASKS)
         flat = db.session.scalars(select(Flat)).one()
         assert flat.name == DEMO_FLAT_NAME
         admins = [m for m in flat.memberships if m.role is MemberRole.ADMIN]
         assert [m.user.email for m in admins] == [demo_email("ola")]
         assert all(m.is_active for m in flat.memberships)
-        done = db.session.scalars(select(Task).where(Task.status == TaskStatus.DONE)).one()
-        assert done.done_by == done.assignee
-        assert db.session.scalars(select(Task).where(Task.assignee_id.is_(None))).one().title.startswith("Zakupy")
+        done = db.session.scalars(select(Task).where(Task.status == TaskStatus.DONE)).all()
+        assert done
+        assert all(task.done_by == task.assignee for task in done)
+        assert [t.title for t in one_off if t.assignee_id is None] == ["Zakupy: środki czystości"]
+        assert any(t.due_date < clock.today() and t.status is TaskStatus.OPEN for t in one_off)
+
+
+def test_demo_flat_has_recurring_series_with_occurrences(demo_app, run) -> None:
+    run()
+
+    with demo_app.app_context():
+        templates = list(db.session.scalars(
+            select(Task).where(Task.parent_task_id.is_(None), Task.recurrence != Recurrence.NONE)
+        ))
+        assert sorted(t.title for t in templates) == sorted(series[0] for series in DEMO_SERIES)
+        modes = {t.assignment_mode for t in templates}
+        assert modes == {AssignmentMode.ROTATION, AssignmentMode.FIXED, AssignmentMode.POOL}
+        bathroom = next(t for t in templates if t.title == "Sprzątanie łazienki")
+        assert [m.user.email for m in bathroom.rotation_members] == [
+            demo_email("ola"), demo_email("kuba"), demo_email("marta")
+        ]
+        occurrences = list(db.session.scalars(
+            select(Task).where(Task.parent_task_id == bathroom.id).order_by(Task.occurrence_index)
+        ))
+        assert [o.assignee.email for o in occurrences[:3]] == [
+            demo_email("ola"), demo_email("kuba"), demo_email("marta")
+        ]
+        assert occurrences[0].status is TaskStatus.DONE
+        assert all(
+            db.session.scalar(select(func.count()).select_from(Task).where(Task.parent_task_id == t.id))
+            for t in templates
+        )
 
 
 def test_demo_password_works(demo_app, run) -> None:

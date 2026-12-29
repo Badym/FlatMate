@@ -74,3 +74,38 @@ WEEK: list[dict[str, Any]] = [
     {"day": "So", "date": 25, "events": [{"title": "Salon", "color": 3}, {"title": "Pranie", "color": 0}]},
     {"day": "Nd", "date": 26, "events": []},
 ]
+
+
+def demo_month() -> Any:
+    """Makieta kalendarza miesiąca (components/calendar_month.html) na przykładowych danych."""
+    from calendar import Calendar
+    from datetime import date
+
+    from backend.services.calendar_service import CalendarDay, CalendarEntry, CalendarMonth, MonthRef
+
+    today = date(2026, 10, 22)
+    events: dict[int, list[tuple[str, str, str, dict[str, Any] | None]]] = {
+        5: [("Lodówka", "bi-snow", "done", MEMBERS[3])],
+        12: [("Śmieci", "bi-trash3", "done", MEMBERS[1])],
+        19: [("Łazienka", "bi-droplet-half", "overdue", MEMBERS[0])],
+        22: [("Śmieci", "bi-trash3", "open", MEMBERS[1]), ("Zakupy", "bi-basket2", "pool", None)],
+        24: [("Salon", "bi-stars", "open", MEMBERS[2])],
+        29: [("Łazienka", "bi-droplet-half", "open", MEMBERS[1])],
+        31: [("Łazienka", "bi-droplet-half", "planned", MEMBERS[2])],
+    }
+    weeks = [
+        [
+            CalendarDay(
+                day=day,
+                in_month=day.month == today.month,
+                is_today=day == today,
+                entries=[
+                    CalendarEntry(title=title, icon=icon, status=status, assignee=person, task_id=None)
+                    for title, icon, status, person in (events.get(day.day, []) if day.month == today.month else [])
+                ],
+            )
+            for day in week
+        ]
+        for week in Calendar().monthdatescalendar(today.year, today.month)
+    ]
+    return CalendarMonth(month=MonthRef(2026, 10), weeks=weeks, previous=MonthRef(2026, 9), next=MonthRef(2026, 11))

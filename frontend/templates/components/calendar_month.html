@@ -1,0 +1,91 @@
+{#-
+  Kalendarz miesiąca mieszkania. Style: css/components/calendar.css
+  calendar: CalendarMonth z services/calendar_service.py (albo makieta o tych samych polach).
+  Na telefonie tabela zamienia się w listę dni z zadaniami (samym CSS).
+  title=False: bez nagłówka z miesiącem (np. gdy miesiąc jest już w nagłówku panelu); tabela dostaje wtedy
+    ukryty podpis <caption>, żeby czytnik ekranu nadal wiedział, który to miesiąc.
+  legend=True: legenda oznaczeń (kolor osoby, zaległe, do wzięcia, planowane, wykonane).
+  anchor: kotwica dopisywana do linków nawigacji, żeby po zmianie miesiąca strona nie wracała na górę.
+-#}
+{% set ENTRY_STATUS_LABELS = {
+  "open": "do zrobienia",
+  "overdue": "zaległe",
+  "done": "wykonane",
+  "pool": "do wzięcia",
+  "planned": "planowane",
+} %}
+{% set LEGEND = (
+  ("open", "do zrobienia (kolor osoby)"),
+  ("overdue", "zaległe"),
+  ("pool", "do wzięcia"),
+  ("planned", "planowane"),
+  ("done", "wykonane"),
+) %}
+{% set WEEKDAY_FULL_NAMES = ("poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela") %}
+
+{% macro calendar_month(calendar, flat_id, list_filter="all", title=true, legend=false, anchor=none) -%}
+{%- set filter_param = list_filter if list_filter != "all" else None -%}
+<div class="fm-month-head">
+  {%- if title %}
+  <h2 class="h5 fw-bold mb-0 fm-month-title" id="calendar-title">{{ calendar.month.label }}</h2>
+  {%- endif %}
+  {%- if legend %}
+  <ul class="fm-month-legend" aria-label="Legenda kalendarza">
+    {%- for status, label in LEGEND %}
+    <li><span class="fm-event fm-event-{{ status }} fm-legend-swatch{{ ' u-color-0' if status != 'pool' }}" aria-hidden="true"></span>{{ label }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  <nav class="fm-month-nav" aria-label="Nawigacja kalendarza">
+    {%- if calendar.previous %}
+    <a class="btn btn-neutral btn-icon btn-sm" href="{{ url_for('flats.detail', flat_id=flat_id, month=calendar.previous.key, filter=filter_param, _anchor=anchor) }}" aria-label="Poprzedni miesiąc">
+      <i class="bi bi-chevron-left" aria-hidden="true"></i>
+    </a>
+    {%- endif %}
+    <a class="btn btn-neutral btn-sm" href="{{ url_for('flats.detail', flat_id=flat_id, filter=filter_param, _anchor=anchor) }}">Dziś</a>
+    {%- if calendar.next %}
+    <a class="btn btn-neutral btn-icon btn-sm" href="{{ url_for('flats.detail', flat_id=flat_id, month=calendar.next.key, filter=filter_param, _anchor=anchor) }}" aria-label="Następny miesiąc">
+      <i class="bi bi-chevron-right" aria-hidden="true"></i>
+    </a>
+    {%- endif %}
+  </nav>
+</div>
+<table class="fm-month"{% if title %} aria-labelledby="calendar-title"{% endif %}>
+  {%- if not title %}
+  <caption class="visually-hidden">{{ calendar.month.label }}</caption>
+  {%- endif %}
+  <thead>
+    <tr>
+      {%- for name in calendar.weekday_names %}
+      <th scope="col">{{ name }}</th>
+      {%- endfor %}
+    </tr>
+  </thead>
+  <tbody>
+    {%- for week in calendar.weeks %}
+    <tr>
+      {%- for day in week %}
+      <td class="fm-month-cell{{ ' is-outside' if not day.in_month }}{{ ' is-today' if day.is_today }}{{ ' is-empty' if not day.entries }}">
+        <div class="fm-day{{ ' fm-day-today' if day.is_today }}">
+          <div class="fm-day-head">
+            <span class="fm-day-weekday">{{ WEEKDAY_FULL_NAMES[day.day.weekday()] }}</span>
+            <span class="fm-day-num">{{ day.day.day }}</span>
+            {%- if day.is_today %}<span class="visually-hidden"> (dziś)</span>{% endif %}
+          </div>
+          {%- for entry in day.entries %}
+          {%- set status_label = ENTRY_STATUS_LABELS[entry.status] %}
+          {%- set person = entry.assignee.display_name if entry.assignee else "do wzięcia" %}
+          <div class="fm-event fm-event-{{ entry.status }}{{ ' u-color-' ~ entry.assignee.color_index if entry.assignee }}" title="{{ entry.title }} · {{ person }} · {{ status_label }}">
+            <i class="bi {{ entry.icon }}" aria-hidden="true"></i>
+            <span class="fm-event-title">{{ entry.title }}</span>
+            <span class="visually-hidden">, {{ person }}, {{ status_label }}</span>
+          </div>
+          {%- endfor %}
+        </div>
+      </td>
+      {%- endfor %}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endmacro %}

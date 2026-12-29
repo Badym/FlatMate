@@ -69,6 +69,9 @@ class Task(TimestampMixin, Base):
     assignment_mode: Mapped[AssignmentMode] = mapped_column(
         enum_column(AssignmentMode, "task_assignment_mode"), default=AssignmentMode.FIXED
     )
+    # Osoba ustawiona ręcznie („Biorę” albo przypisanie przez admina), a nie wyliczona
+    # z szablonu serii; edycja serii nie zmienia takiej osoby w wystąpieniu.
+    assigned_manually: Mapped[bool] = mapped_column(default=False)
 
     flat: Mapped[Flat] = relationship(back_populates="tasks")
     task_type: Mapped[TaskType] = relationship()

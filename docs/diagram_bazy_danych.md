@@ -78,6 +78,7 @@ erDiagram
         int done_by_id FK
         string recurrence "none | daily | weekly | monthly"
         string assignment_mode "fixed | rotation | pool"
+        bool assigned_manually "osoba z Biorę albo od admina"
         timestamptz created_at
     }
 

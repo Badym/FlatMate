@@ -1,0 +1,115 @@
+/* Zwijany panel (components/panel.html): karta, nagłówek <summary> i treść. */
+
+.fm-panel {
+  /* Link z kotwicą (#zadania) nie chowa nagłówka panelu pod przyklejonym paskiem nawigacji. */
+  scroll-margin-top: 5.5rem;
+}
+
+.fm-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--fm-radius);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color 0.15s ease;
+}
+
+.fm-panel-head::-webkit-details-marker {
+  display: none;
+}
+
+.fm-panel-head:hover {
+  background: var(--fm-surface-2);
+}
+
+.fm-panel-head:focus-visible {
+  outline: none;
+  box-shadow: var(--fm-ring);
+}
+
+.fm-panel-details[open] > .fm-panel-head {
+  border-bottom: 1px solid var(--fm-border);
+  border-radius: var(--fm-radius) var(--fm-radius) 0 0;
+}
+
+.fm-panel-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.fm-panel-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fm-panel-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.fm-panel-subtitle {
+  overflow: hidden;
+  color: var(--fm-muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fm-panel-meta {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.6rem;
+  margin-left: auto;
+}
+
+.fm-panel-chevron {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--fm-muted);
+  transition: transform 0.2s ease;
+}
+
+.fm-panel-meta + .fm-panel-chevron {
+  margin-left: 0.25rem;
+}
+
+.fm-panel-details[open] > .fm-panel-head > .fm-panel-chevron {
+  transform: rotate(180deg);
+}
+
+.fm-panel-body {
+  padding: 1rem;
+}
+
+/* Animacja tylko po kliknięciu (atrybut ustawia panel.js), a nie przy każdym wczytaniu strony. */
+.fm-panel-details[data-fm-animate][open] > .fm-panel-body {
+  animation: fm-slide-in 0.2s ease both;
+}
+
+/* Akcje pod treścią panelu, np. linki do pełnych stron. */
+.fm-panel-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--fm-border);
+}
+
+@media (min-width: 768px) {
+  .fm-panel-head {
+    padding: 1rem 1.5rem;
+  }
+
+  .fm-panel-body {
+    padding: 1.25rem 1.5rem 1.5rem;
+  }
+}
