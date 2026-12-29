@@ -17,5 +17,6 @@ frontend/static/uploads/
 .pytest_cache/
 .coverage
 htmlcov/
+.scan/
 .idea/
 .vscode/
