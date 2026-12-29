@@ -111,9 +111,11 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - name: Audyt zależności produkcyjnych z uv.lock
+        # Wyjątek CVE-2026-137940 (Pillow <= 13.0.0): dotyczy tylko ImageMath, którego aplikacja nie używa,
+        # a wersji z poprawką jeszcze nie ma. Usunąć po jej wydaniu (docs/RAPORT_KONTROLI_BEZPIECZENSTWA.md).
         run: |
           uv export --frozen --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements-audit.txt"
-          uv run pip-audit --strict --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements-audit.txt" -f json -o pip-audit-results.json
+          uv run pip-audit --strict --require-hashes --disable-pip --ignore-vuln CVE-2026-137940 -r "$RUNNER_TEMP/requirements-audit.txt" -f json -o pip-audit-results.json
       - name: Zapisz wynik pip-audit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
