@@ -16,7 +16,7 @@ x-postgres-healthcheck: &postgres-healthcheck
 
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     # Od razu jako postgres, bez startu z roota, więc nie potrzebuje żadnych uprawnień.
     user: postgres
@@ -83,7 +83,7 @@ services:
 
   # Ulotna baza testów (dane w RAM). Do testów lokalnych: docker compose up -d db-test
   db-test:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     profiles: ["test"]
     environment:
       POSTGRES_DB: flatmate_test
