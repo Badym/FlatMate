@@ -166,7 +166,9 @@ class TaskService:
         task_type = self._task_types.get_available(flat_id, task_type_id)
         if task_type is None:
             raise InvalidTaskData("task_type_id", "Wybierz typ dostępny w tym mieszkaniu.")
-        self._validate_assignee(flat_id, user_id, is_admin, assignee_id)
+        self._validate_assignee(
+            flat_id, user_id, is_admin, assignee_id, current_assignee_id=task.assignee_id
+        )
 
         task.title = title
         task.description = description
@@ -184,13 +186,30 @@ class TaskService:
         audit_event("task_deleted", flat_id=flat_id, task_id=task_id)
 
     def claim(self, flat_id: int, task_id: int, user_id: int) -> Task:
-        """„Biorę”: aktywny członek bierze otwarte zadanie z puli (FR-8)."""
+        """„Biorę”: aktywny członek bierze otwarte zadanie z puli (FR-8).
+
+        Zadanie, które już należy do tej osoby (np. drugie żądanie po podwójnym
+        kliknięciu), to sukces bez zmian, a nie „ktoś już wziął”.
+        """
         if not self._memberships.is_active_member(flat_id, user_id):
             raise TaskPermissionDenied
         task = self._get_actionable_task(flat_id, task_id)
-        self._ensure_claimable(task)
+
+        def ensure_claimable_by_user(current: Task) -> None:
+            self._ensure_open(current)
+            if current.assignee_id not in (None, user_id):
+                raise TaskAlreadyClaimed
+
+        ensure_claimable_by_user(task)
+        if task.assignee_id == user_id:
+            return task
         if not self._tasks.claim_if_open(flat_id, task_id, user_id):
-            self._raise_current_state(task, self._ensure_claimable, TaskAlreadyClaimed)
+            # Inne żądanie było szybsze: decyduje obecny stan zadania.
+            db.session.refresh(task)
+            ensure_claimable_by_user(task)
+            if task.assignee_id != user_id:
+                raise TaskAlreadyClaimed
+            return task
         db.session.commit()
         audit_event("task_claimed", flat_id=flat_id, task_id=task_id)
         return task
@@ -247,12 +266,6 @@ class TaskService:
         if task.is_done:
             raise TaskAlreadyDone
 
-    @classmethod
-    def _ensure_claimable(cls, task: Task) -> None:
-        cls._ensure_open(task)
-        if task.assignee_id is not None:
-            raise TaskAlreadyClaimed
-
     @staticmethod
     def _raise_current_state(
         task: Task, check: Callable[[Task], None], fallback: type[TaskActionError]
@@ -283,11 +296,22 @@ class TaskService:
         return task
 
     def _validate_assignee(
-        self, flat_id: int, user_id: int, is_admin: bool, assignee_id: int | None
+        self,
+        flat_id: int,
+        user_id: int,
+        is_admin: bool,
+        assignee_id: int | None,
+        *,
+        current_assignee_id: int | None = None,
     ) -> None:
+        """Członek przypisuje sobie albo do puli (D-8).
+
+        Przy edycji może też zostawić osobę, która już ma zadanie (wzięła je z puli
+        albo przypisał ją admin), żeby zapis innych pól nie oddawał zadania do puli.
+        """
         if assignee_id is None:
             return
         if not self._memberships.is_active_member(flat_id, assignee_id):
             raise InvalidTaskData("assignee_id", ASSIGNEE_NOT_MEMBER_MESSAGE)
-        if not is_admin and assignee_id != user_id:
+        if not is_admin and assignee_id not in (user_id, current_assignee_id):
             raise InvalidTaskData("assignee_id", "Możesz przypisać zadanie tylko sobie lub do puli.")

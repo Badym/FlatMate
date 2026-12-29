@@ -56,39 +56,70 @@ def _service() -> TaskService:
     return TaskService()
 
 
-def _prepare_form(form: TaskForm, flat_id: int) -> TaskForm:
-    """Listy wyboru tylko z tego mieszkania; członek przypisuje sobie albo do puli, rotacja z innymi to admin (D-8)."""
+def _stored_assignment(task: Task | None) -> Assignment | None:
+    """Przypisanie zapisane w edytowanym zadaniu albo serii (kolejka rotacji w zapisanej kolejności)."""
+    if task is None:
+        return None
+    if task.is_template and task.assignment_mode is AssignmentMode.ROTATION:
+        return Assignment(
+            AssignmentMode.ROTATION, None, [member.user_id for member in task.rotation_members]
+        )
+    if task.assignee_id is None:
+        return Assignment(AssignmentMode.POOL, None, [])
+    return Assignment(AssignmentMode.FIXED, task.assignee_id, [])
+
+
+def _prepare_form(form: TaskForm, flat_id: int, task: Task | None = None) -> TaskForm:
+    """Listy wyboru tylko z tego mieszkania (D-8).
+
+    Członek przypisuje sobie albo do puli, a rotację z innymi ustawia admin. Przy edycji
+    listy zawierają też zapisane przypisanie (np. ustawione przez admina albo „Biorę”),
+    żeby formularz je pokazał i zapis bez zmian go nie kasował; serwis przepuszcza je
+    tylko niezmienione. Osoby w rotacji są w zapisanej kolejności, bo kolejność
+    zaznaczonych pól to kolejka rotacji.
+    """
     service = _service()
     form.task_type_id.choices = [
         ("", "Wybierz typ"),
         *((str(task_type.id), task_type.name) for task_type in service.list_task_types(flat_id)),
     ]
     member_choices = service.member_choices(flat_id)
+    names = dict(member_choices)
+    stored = _stored_assignment(task)
+    stored_rotation = stored.rotation_member_ids if stored else []
     is_admin = g.membership.is_admin
     if is_admin:
-        allowed_members = member_choices
+        assignable = set(names)
+        rotation_people = set(names)
     else:
-        allowed_members = [
-            (member_id, name) for member_id, name in member_choices
-            if member_id == current_user.id
-        ]
+        assignable = {current_user.id}
+        if stored is not None and stored.assignee_id is not None:
+            assignable.add(stored.assignee_id)
+        rotation_people = {current_user.id, *stored_rotation}
+    offers_rotation = is_admin or bool(stored_rotation)
     form.assignee_id.choices = [
         (POOL_CHOICE, "Do puli"),
-        *([(ROTATION_CHOICE, "Rotacja: kolejno osoby zaznaczone niżej")] if is_admin else []),
-        *((str(member_id), name) for member_id, name in allowed_members),
+        *([(ROTATION_CHOICE, "Rotacja: kolejno osoby zaznaczone niżej")] if offers_rotation else []),
+        *((str(member_id), name) for member_id, name in member_choices if member_id in assignable),
     ]
-    form.rotation_member_ids.choices = [(str(member_id), name) for member_id, name in allowed_members]
+    rotation_order = [member_id for member_id in stored_rotation if member_id in names]
+    rotation_order += [member_id for member_id in names if member_id not in rotation_order]
+    form.rotation_member_ids.choices = [
+        (str(member_id), names[member_id]) for member_id in rotation_order if member_id in rotation_people
+    ]
     return form
 
 
 def _render_form(flat_id: int, form: TaskForm, *, task: Task | None = None) -> str:
-    _prepare_form(form, flat_id)
+    _prepare_form(form, flat_id, task)
+    offers_rotation = any(value == ROTATION_CHOICE for value, _label in form.assignee_id.choices)
     return render_template(
         "pages/tasks/form.html",
         flat=g.flat,
         form=form,
         task=task,
-        can_rotate=g.membership.is_admin,
+        can_rotate=offers_rotation,
+        is_admin=g.membership.is_admin,
     )
 
 
@@ -212,7 +243,7 @@ def edit(flat_id: int, task_id: int) -> str | Response:
         return redirect(flat_page_url(flat_id))
 
     form = TaskForm(obj=task)
-    _prepare_form(form, flat_id)
+    _prepare_form(form, flat_id, task)
     if not form.is_submitted():
         _prefill(form, task)
     if form.validate_on_submit():

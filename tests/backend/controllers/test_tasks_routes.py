@@ -6,7 +6,7 @@ from datetime import date, timedelta
 import pytest
 
 from backend.core.extensions import db
-from backend.models import Recurrence, Task, TaskStatus, TaskType
+from backend.models import AssignmentMode, Recurrence, Task, TaskStatus, TaskType
 from backend.models.types import utcnow
 
 
@@ -330,6 +330,102 @@ def test_done_task_cannot_be_edited_or_deleted(
     assert db.session.get(Task, task.id) is not None
 
 
+def _checkboxes(page: str, name: str) -> list[tuple[str, bool]]:
+    """Pola wyboru w kolejności z formularza: (wartość, czy zaznaczone)."""
+    fields = re.findall(rf'<input[^>]*name="{name}"[^>]*>', page)
+    return [(re.search(r'value="([^"]*)"', field).group(1), bool(re.search(r"\bchecked\b", field))) for field in fields]
+
+
+def _checked(boxes: list[tuple[str, bool]]) -> list[str]:
+    """Wartości, które przeglądarka wyśle: zaznaczone pola w kolejności z formularza."""
+    return [value for value, checked in boxes if checked]
+
+
+def test_rotation_checkboxes_keep_saved_order_so_saving_again_changes_nothing(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    login(admin)
+    client.post(
+        f"/flats/{flat.id}/tasks/new",
+        data=_series_form(default_task_types[0].id, rotation_member_ids=[str(member.id), str(admin.id)]),
+    )
+    template = db.session.query(Task).filter(Task.recurrence == Recurrence.WEEKLY).one()
+    before = [o.assignee_id for o in _series_rows(template.id)]
+
+    page = client.get(f"/flats/{flat.id}/tasks/{template.id}/edit").get_data(as_text=True)
+    boxes = _checkboxes(page, "rotation_member_ids")
+    response = client.post(
+        f"/flats/{flat.id}/tasks/{template.id}/edit",
+        data=_series_form(default_task_types[0].id, title="Łazienka", rotation_member_ids=_checked(boxes)),
+    )
+
+    assert boxes == [(str(member.id), True), (str(admin.id), True)]
+    assert response.status_code == 302
+    assert [o.assignee_id for o in _series_rows(template.id)] == before
+    assert [m.user_id for m in template.rotation_members] == [member.id, admin.id]
+
+
+def test_author_edit_form_shows_and_keeps_person_who_has_the_task(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, author, other = make_user(), make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, author)
+    add_member(flat, other)
+    task = _task(flat, default_task_types[0], author, assignee_id=other.id)
+    login(author)
+
+    page = client.get(f"/flats/{flat.id}/tasks/{task.id}/edit").get_data(as_text=True)
+    response = client.post(
+        f"/flats/{flat.id}/tasks/{task.id}/edit",
+        data={
+            "title": "Umyć okna",
+            "task_type_id": str(default_task_types[0].id),
+            "due_date": "2026-11-15",
+            "assignee_id": str(other.id),
+        },
+    )
+
+    assert f'selected value="{other.id}"' in page
+    assert response.status_code == 302
+    assert (task.title, task.assignee_id) == ("Umyć okna", other.id)
+
+
+def test_author_edit_form_keeps_rotation_set_by_admin(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, author = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, author)
+    login(author)
+    client.post(f"/flats/{flat.id}/tasks/new", data=_series_form(default_task_types[0].id, assignee_id="pool"))
+    template = db.session.query(Task).filter(Task.recurrence == Recurrence.WEEKLY).one()
+    login(admin)
+    client.post(
+        f"/flats/{flat.id}/tasks/{template.id}/edit",
+        data=_series_form(default_task_types[0].id, rotation_member_ids=[str(author.id), str(admin.id)]),
+    )
+    login(author)
+
+    page = client.get(f"/flats/{flat.id}/tasks/{template.id}/edit").get_data(as_text=True)
+    boxes = _checkboxes(page, "rotation_member_ids")
+    response = client.post(
+        f"/flats/{flat.id}/tasks/{template.id}/edit",
+        data=_series_form(default_task_types[0].id, title="Łazienka", rotation_member_ids=_checked(boxes)),
+    )
+
+    assert 'selected value="rotation"' in page
+    assert "Kolejkę z innymi osobami zmienia administrator." in page
+    assert boxes == [(str(author.id), True), (str(admin.id), True)]
+    assert response.status_code == 302
+    db.session.expire_all()
+    assert (template.title, template.assignment_mode) == ("Łazienka", AssignmentMode.ROTATION)
+    assert [m.user_id for m in template.rotation_members] == [author.id, admin.id]
+
+
 def _flash(client) -> str:
     """Odbiera komunikaty flash zapisane w sesji przez ostatnie żądanie."""
     with client.session_transaction() as session:
@@ -358,6 +454,23 @@ def test_member_takes_task_from_pool_and_marks_it_done(
     assert "Zadanie oznaczone jako wykonane." in _flash(client)
     assert task.status is TaskStatus.DONE
     assert task.done_by_id == member.id
+
+
+def test_double_click_on_take_says_task_is_yours(
+    client, login, make_user, make_flat, add_member, default_task_types
+) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    task = _task(flat, default_task_types[0], admin, assignee_id=None)
+    login(member)
+
+    client.post(f"/flats/{flat.id}/tasks/{task.id}/claim")
+    _flash(client)
+    client.post(f"/flats/{flat.id}/tasks/{task.id}/claim")
+
+    assert _flash(client) == "Zadanie jest Twoje."
+    assert task.assignee_id == member.id
 
 
 def test_task_actions_explain_why_nothing_changed(

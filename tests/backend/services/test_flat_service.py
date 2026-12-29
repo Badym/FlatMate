@@ -78,3 +78,31 @@ def test_flat_summary_counts_my_and_overdue_tasks(make_user, make_flat, add_memb
     summary = FlatService().list_for_user(member.id)[0]
 
     assert (summary.open_tasks, summary.my_tasks, summary.overdue_tasks) == (3, 1, 1)
+
+
+def test_flat_summary_counts_series_occurrences_nobody_has_opened_yet(
+    make_user, make_flat, add_member, default_task_types
+) -> None:
+    """Mieszkania nikt nie otwierał od 10 tygodni: lista mieszkań liczy też brakujące wystąpienia serii."""
+    from datetime import timedelta
+
+    from backend.core import clock
+    from backend.models import AssignmentMode, Recurrence
+    from backend.services.recurrence_service import RecurrenceService
+
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    start = clock.today() - timedelta(weeks=10)
+    RecurrenceService().create_series(
+        flat.id, admin.id, True,
+        title="Śmieci", description="", task_type_id=default_task_types[0].id,
+        start_date=start, recurrence=Recurrence.WEEKLY,
+        assignment_mode=AssignmentMode.FIXED, assignee_id=member.id, rotation_member_ids=[],
+        today=start,
+    )
+
+    summary = FlatService().list_for_user(member.id)[0]
+
+    # Terminy co tydzień od startu do dziś + 28 dni: 10 zaległych, dzisiejszy i 4 kolejne.
+    assert (summary.my_tasks, summary.overdue_tasks) == (15, 10)

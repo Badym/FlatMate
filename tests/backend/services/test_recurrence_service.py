@@ -6,14 +6,28 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import delete, insert
 
 from backend.core.extensions import db
-from backend.models import AssignmentMode, MembershipStatus, Recurrence, Task, TaskStatus, TaskType
+from backend.models import (
+    AssignmentMode,
+    MembershipStatus,
+    Recurrence,
+    RotationMember,
+    Task,
+    TaskStatus,
+    TaskType,
+)
 from backend.models.types import utcnow
 from backend.repositories import TaskRepository
 from backend.services.membership_service import MembershipService
 from backend.services.recurrence_service import RecurrenceService
-from backend.services.task_service import InvalidTaskData, TaskNotFound, TaskPermissionDenied
+from backend.services.task_service import (
+    InvalidTaskData,
+    TaskNotFound,
+    TaskPermissionDenied,
+    TaskService,
+)
 
 TODAY = date(2026, 12, 7)
 WEEK = timedelta(days=7)
@@ -267,6 +281,106 @@ class TestUpdateSeries:
             home.other.id, home.admin.id, home.other.id,
         ]
 
+    def test_taken_and_assigned_occurrences_keep_their_people(self, home) -> None:
+        template = _series(home, mode=AssignmentMode.POOL)
+        ids = [o.id for o in _occurrences(template.id)]
+        TaskService().claim(home.flat.id, ids[1], home.member.id)
+        TaskService().assign(home.flat.id, ids[2], is_admin=True, assignee_id=home.other.id)
+
+        _update(home, template, title="Pranie ręczników")
+
+        occurrences = _occurrences(template.id)
+        assert [o.id for o in occurrences] == ids
+        assert [o.assignee_id for o in occurrences] == [None, home.member.id, home.other.id, None, None]
+        assert {o.title for o in occurrences} == {"Pranie ręczników"}
+
+    def test_new_rotation_skips_occurrence_assigned_by_hand(self, home) -> None:
+        template = _series(home)
+        swapped = _occurrences(template.id)[1]
+        TaskService().assign(home.flat.id, swapped.id, is_admin=True, assignee_id=home.admin.id)
+
+        _update(home, template, rotation_member_ids=[home.other.id, home.member.id])
+
+        assert [o.assignee_id for o in _occurrences(template.id)] == [
+            home.other.id, home.admin.id, home.other.id, home.member.id, home.other.id,
+        ]
+
+    def test_taken_occurrence_keeps_person_after_series_goes_back_to_pool(self, home) -> None:
+        template = _series(home, mode=AssignmentMode.POOL)
+        taken_id = _occurrences(template.id)[2].id
+        TaskService().claim(home.flat.id, taken_id, home.member.id)
+        _update(home, template, assignment_mode=AssignmentMode.FIXED, assignee_id=home.member.id)
+
+        _update(home, template, assignment_mode=AssignmentMode.POOL, assignee_id=None)
+
+        assert [(o.assignee_id, o.assigned_manually) for o in _occurrences(template.id)] == [
+            (None, False), (None, False), (home.member.id, True), (None, False), (None, False),
+        ]
+
+    def test_second_save_sees_rotation_saved_by_first(self, home) -> None:
+        """Podwójne kliknięcie „Zapisz”: drugie żądanie ma w sesji kolejkę sprzed pierwszego zapisu."""
+        template = _series(home)
+        stale_ids = {member.id for member in template.rotation_members}
+        with db.engine.begin() as first_request:
+            first_request.execute(delete(RotationMember).where(RotationMember.task_id == template.id))
+            first_request.execute(
+                insert(RotationMember),
+                [
+                    {"task_id": template.id, "user_id": home.member.id, "position": 0},
+                    {"task_id": template.id, "user_id": home.other.id, "position": 1},
+                ],
+            )
+
+        _update(home, template, title="Łazienka")
+
+        db.session.expire_all()
+        assert template.title == "Łazienka"
+        assert [m.user_id for m in template.rotation_members] == [home.member.id, home.other.id]
+        assert stale_ids.isdisjoint(member.id for member in template.rotation_members)
+
+    def test_member_keeps_rotation_set_by_admin_when_editing_own_series(self, home) -> None:
+        template = _series(home, by=home.member, is_admin=False, mode=AssignmentMode.POOL)
+        _update(
+            home, template,
+            assignment_mode=AssignmentMode.ROTATION, rotation_member_ids=[home.other.id, home.member.id],
+        )
+
+        _update(home, template, by=home.member, is_admin=False, title="Łazienka")
+
+        assert template.title == "Łazienka"
+        assert [m.user_id for m in template.rotation_members] == [home.other.id, home.member.id]
+        assert [o.assignee_id for o in _occurrences(template.id)][:2] == [home.other.id, home.member.id]
+
+    @pytest.mark.security
+    def test_member_cannot_change_rotation_set_by_admin(self, home) -> None:
+        template = _series(home, by=home.member, is_admin=False, mode=AssignmentMode.POOL)
+        _update(
+            home, template,
+            assignment_mode=AssignmentMode.ROTATION, rotation_member_ids=[home.other.id, home.member.id],
+        )
+
+        for rotation in (
+            [home.member.id, home.other.id],
+            [home.other.id, home.member.id, home.admin.id],
+        ):
+            with pytest.raises(InvalidTaskData) as error:
+                _update(home, template, by=home.member, is_admin=False, rotation_member_ids=rotation)
+            assert error.value.field == "rotation_member_ids"
+
+        assert [m.user_id for m in template.rotation_members] == [home.other.id, home.member.id]
+
+    @pytest.mark.security
+    def test_member_keeps_but_cannot_change_person_set_by_admin(self, home) -> None:
+        template = _series(home, by=home.member, is_admin=False, mode=AssignmentMode.POOL)
+        _update(home, template, assignment_mode=AssignmentMode.FIXED, assignee_id=home.other.id)
+
+        _update(home, template, by=home.member, is_admin=False, title="Śmieci")
+        with pytest.raises(InvalidTaskData) as error:
+            _update(home, template, by=home.member, is_admin=False, assignee_id=home.admin.id)
+
+        assert error.value.field == "assignee_id"
+        assert (template.title, template.assignee_id) == ("Śmieci", home.other.id)
+
     def test_changing_schedule_starts_series_again(self, home) -> None:
         template = _series(home)
         _mark_done(_occurrences(template.id)[0], home.member)
@@ -374,3 +488,16 @@ class TestMemberLeaves:
         assert (template.assignment_mode, template.assignee_id) == (AssignmentMode.POOL, None)
         assert {o.assignee_id for o in _occurrences(template.id)} == {None}
         assert {o.assignee_id for o in _occurrences(untouched.id)} == {home.other.id}
+
+    def test_occurrence_assigned_by_hand_survives_someone_else_leaving(self, home) -> None:
+        template = _series(home)
+        occurrences = _occurrences(template.id)
+        TaskService().assign(home.flat.id, occurrences[1].id, is_admin=True, assignee_id=home.admin.id)
+        TaskService().assign(home.flat.id, occurrences[3].id, is_admin=True, assignee_id=home.member.id)
+
+        MembershipService().release_member_tasks(home.flat.id, home.member.id, today=TODAY)
+        db.session.commit()
+
+        assert [o.assignee_id for o in _occurrences(template.id)] == [
+            home.other.id, home.admin.id, home.other.id, home.other.id, home.other.id,
+        ]

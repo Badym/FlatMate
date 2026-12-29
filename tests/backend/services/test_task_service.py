@@ -96,6 +96,28 @@ class TestClaim:
 
         assert template.assignee_id is None
 
+    def test_taking_own_task_again_changes_nothing(self, home) -> None:
+        task = _pool_task(home)
+        TaskService().claim(home.flat.id, task.id, home.member.id)
+
+        TaskService().claim(home.flat.id, task.id, home.member.id)
+
+        assert (task.assignee_id, task.assigned_manually) == (home.member.id, True)
+
+    def test_losing_race_to_own_earlier_click_is_success(self, home, monkeypatch) -> None:
+        task = _pool_task(home)
+        original = TaskRepository.claim_if_open
+
+        def earlier_click_was_faster(self, flat_id, task_id, user_id):
+            original(self, flat_id, task_id, user_id)
+            return False
+
+        monkeypatch.setattr(TaskRepository, "claim_if_open", earlier_click_was_faster)
+
+        TaskService().claim(home.flat.id, task.id, home.member.id)
+
+        assert task.assignee_id == home.member.id
+
     def test_lost_race_reports_task_as_taken(self, home, monkeypatch) -> None:
         task = _pool_task(home)
         original = TaskRepository.claim_if_open
@@ -249,6 +271,38 @@ class TestAssign:
 
         assert error.value.field == "assignee_id"
         assert task.assignee_id is None
+
+
+class TestUpdateOneOff:
+    @staticmethod
+    def _update(home, task, by, **changes) -> Task:
+        values = {
+            "title": task.title,
+            "description": task.description or "",
+            "task_type_id": task.task_type_id,
+            "due_date": task.due_date,
+            "assignee_id": task.assignee_id,
+        }
+        values.update(changes)
+        return TaskService().update_one_off(home.flat.id, task.id, by.id, False, **values)
+
+    def test_author_keeps_person_who_took_the_task(self, home) -> None:
+        task = _task(home.flat, home.task_type, home.member, assignee_id=None)
+        TaskService().claim(home.flat.id, task.id, home.other.id)
+
+        self._update(home, task, home.member, title="Wynieść śmieci i szkło")
+
+        assert (task.title, task.assignee_id) == ("Wynieść śmieci i szkło", home.other.id)
+
+    @pytest.mark.security
+    def test_author_cannot_hand_task_to_someone_else(self, home) -> None:
+        task = _task(home.flat, home.task_type, home.member, assignee_id=home.other.id)
+
+        with pytest.raises(InvalidTaskData) as error:
+            self._update(home, task, home.member, assignee_id=home.admin.id)
+
+        assert error.value.field == "assignee_id"
+        assert task.assignee_id == home.other.id
 
 
 def test_task_actions_are_written_to_audit_log(home, caplog) -> None:

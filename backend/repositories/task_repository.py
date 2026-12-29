@@ -83,8 +83,26 @@ class TaskRepository(FlatScopedRepository[Task]):
         )
         return self._session.scalar(statement) or 0
 
-    def list_templates(self, flat_id: int) -> list[Task]:
-        """Szablony serii mieszkania razem z kolejką rotacji."""
+    def get_in_flat_for_update(self, flat_id: int, task_id: int) -> Task | None:
+        """Zadanie mieszkania zablokowane do końca transakcji i wczytane na nowo z bazy.
+
+        Dwie równoczesne zmiany tej samej serii (np. podwójne kliknięcie „Zapisz”) idą
+        po kolei, a druga widzi już dane zapisane przez pierwszą, także kolejkę rotacji.
+        """
+        statement = (
+            self._select()
+            .where(Task.id == task_id, Task.flat_id == flat_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalars(statement).first()
+
+    def list_templates(self, flat_id: int, *, for_update: bool = False) -> list[Task]:
+        """Szablony serii mieszkania razem z kolejką rotacji.
+
+        ``for_update`` blokuje szablony do końca transakcji i wczytuje je na nowo
+        (zmiana serii przy odejściu osoby nie nakłada się na równoczesną edycję).
+        """
         statement = (
             self._select()
             .options(selectinload(Task.rotation_members))
@@ -95,6 +113,8 @@ class TaskRepository(FlatScopedRepository[Task]):
             )
             .order_by(Task.id)
         )
+        if for_update:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return list(self._session.scalars(statement))
 
     def existing_occurrence_indices(self, flat_id: int, template_id: int) -> set[int]:
@@ -102,6 +122,27 @@ class TaskRepository(FlatScopedRepository[Task]):
             Task.flat_id == flat_id, Task.parent_task_id == template_id
         )
         return set(self._session.scalars(statement))
+
+    def list_open_occurrences_for_update(
+        self, flat_id: int, template_id: int, from_day: date
+    ) -> list[Task]:
+        """Niewykonane wystąpienia serii z terminem od ``from_day``, zablokowane do końca transakcji.
+
+        Blokada wierszy (``FOR UPDATE``) sprawia, że równoczesne „Biorę” albo „Wykonane”
+        czeka na zapis zmienionej serii i sprawdza swój warunek już na nowych danych.
+        """
+        statement = (
+            self._select()
+            .where(
+                Task.flat_id == flat_id,
+                Task.parent_task_id == template_id,
+                Task.status == TaskStatus.OPEN,
+                Task.due_date >= from_day,
+            )
+            .order_by(Task.occurrence_index)
+            .with_for_update()
+        )
+        return list(self._session.scalars(statement))
 
     def delete_open_occurrences(self, flat_id: int, template_id: int, from_day: date | None) -> int:
         """Usuwa niewykonane wystąpienia serii (od ``from_day`` albo wszystkie); wykonane zostają."""
@@ -129,7 +170,7 @@ class TaskRepository(FlatScopedRepository[Task]):
     def claim_if_open(self, flat_id: int, task_id: int, user_id: int) -> bool:
         """„Biorę”: zadanie z puli dostaje osobę tylko wtedy, gdy nikt go jeszcze nie wziął."""
         return self._update_open(
-            flat_id, task_id, Task.assignee_id.is_(None), assignee_id=user_id
+            flat_id, task_id, Task.assignee_id.is_(None), assignee_id=user_id, assigned_manually=True
         )
 
     def mark_done_if_open(
@@ -152,7 +193,7 @@ class TaskRepository(FlatScopedRepository[Task]):
         )
 
     def assign_if_open(self, flat_id: int, task_id: int, assignee_id: int) -> bool:
-        return self._update_open(flat_id, task_id, assignee_id=assignee_id)
+        return self._update_open(flat_id, task_id, assignee_id=assignee_id, assigned_manually=True)
 
     def _update_open(
         self, flat_id: int, task_id: int, *conditions: ColumnElement[bool], **values: Any
@@ -185,7 +226,7 @@ class TaskRepository(FlatScopedRepository[Task]):
                 Task.assignee_id == user_id,
                 Task.status == TaskStatus.OPEN,
             )
-            .values(assignee_id=None)
+            .values(assignee_id=None, assigned_manually=False)
             .execution_options(synchronize_session="fetch")
         )
         return self._session.execute(statement).rowcount

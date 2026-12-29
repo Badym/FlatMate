@@ -48,7 +48,7 @@ Oznaczenia: **FR-x** to wymaganie funkcjonalne, **SR-x** to wymaganie bezpiecze�
 | D-31 | Bez punktów i rankingu | aplikacja nie liczy punktów; kolumny `task_types.default_points` i `tasks.points` usuwa migracja `6149f4a785f5`; diagram B (PNG) nadal pokazuje „oznaczenie + punkty” | prostszy interfejs i mniej pól w formularzach zadań |
 | D-32 | Strefa czasowa dat | „dziś” i „zaległe” liczone w strefie mieszkańców: `core/clock.py` (`clock.today()`), ustawienie `APP_TIMEZONE` (domyślnie `Europe/Warsaw`, w testach `UTC`); zależność `tzdata` | zadanie nie staje się zaległe o pierwszej w nocy czasu polskiego; na Windowsie bez Dockera nie ma systemowej bazy stref |
 | D-33 | Kalendarz i lista na stronie mieszkania | `GET /flats/<id>?month=RRRR-MM&filter=…` pokazuje liczniki, kalendarz miesiąca i zwijaną listę zadań; dawny adres `/flats/<id>/tasks` przekierowuje tam z filtrem | jedno miejsce pracy z zadaniami zamiast trzech ekranów (pulpit, kalendarz, lista) |
-| D-34 | Edycja serii | zmiany obejmują niewykonane wystąpienia od dziś; zmiana daty startu lub częstotliwości zaczyna serię od nowa, a dotychczasowe wystąpienia zostają jako zwykłe zadania (historia i zaległe); pojedynczego wystąpienia nie edytuje się osobno | numery wystąpień przestałyby pasować do terminów; edycja całej serii jest prostsza i przewidywalna |
+| D-34 | Edycja serii | zmiany obejmują niewykonane wystąpienia od dziś i zachowują terminy wzięte z puli albo przypisane przez admina; zmiana daty startu lub częstotliwości zaczyna serię od nowa (formularz o tym uprzedza), a dotychczasowe wystąpienia zostają jako zwykłe zadania (historia i zaległe); pojedynczego wystąpienia nie edytuje się osobno; członek może zapisać swoje zadanie lub serię z przypisaniem ustawionym przez admina, jeśli go nie zmienia | numery wystąpień przestałyby pasować do terminów; edycja całej serii jest prostsza i przewidywalna |
 
 ---
 
@@ -215,6 +215,7 @@ Token: `secrets.token_urlsafe(32)`. W bazie trzymamy tylko jego hash, więc wyci
 | done_at / done_by_id | DateTime / FK → user | kto kliknął „Wykonane” |
 | recurrence | Enum(`none`, `daily`, `weekly`, `monthly`) | FR-7 |
 | assignment_mode | Enum(`fixed`, `rotation`, `pool`) | FR-7 |
+| assigned_manually | Boolean | osoba ustawiona ręcznie („Biorę” albo admin), a nie z szablonu serii; edycja serii jej nie zmienia (D-34) |
 
 Rodzaj wiersza:
 - `parent_task_id IS NULL` i `recurrence = none` → **zadanie jednorazowe**,
@@ -239,7 +240,7 @@ Rodzaj wiersza:
 - `ensure_occurrences(flat, horizon=dziś + 28 dni)` zapisuje brakujące wystąpienia do horyzontu. Wywołują ją pulpit, lista zadań i kalendarz. `UniqueConstraint(parent_task_id, occurrence_index)` chroni przed duplikatami przy równoległych żądaniach (`IntegrityError` jest przechwytywany).
 - Kalendarz poza horyzontem pokazuje wystąpienia wyliczone funkcją `occurrence`, ale niezapisane w bazie (oznaczone jako „planowane”).
 - Zaległe wystąpienia zostają otwarte i oznaczone jako zaległe. Nie wstrzymują kolejnych, więc rotacja idzie dalej.
-- Edycja szablonu usuwa niewykonane wystąpienia z terminem ≥ dziś i generuje je od nowa. Wykonane i zaległe zostają.
+- Edycja szablonu bez zmiany daty startu i częstotliwości aktualizuje niewykonane wystąpienia z terminem ≥ dziś (tytuł, opis, typ, osoba). Osoba jest liczona od nowa z szablonu, chyba że ustawiono ją ręcznie (`assigned_manually`: „Biorę” albo przypisanie przez admina), więc termin wzięty z puli albo przypisany przez admina ją zachowuje. Szablon jest blokowany na czas edycji (`SELECT … FOR UPDATE`), więc dwa równoczesne zapisy tej samej serii idą po kolei. Zmiana daty startu lub częstotliwości usuwa niewykonane wystąpienia z terminem ≥ dziś i zaczyna serię od nowa (D-34). Wykonane i zaległe zostają.
 - Usunięcie serii usuwa szablon i jego niewykonane wystąpienia. Wykonane zostają z `parent_task_id = NULL`, żeby nie zniknęła historia wykonanych zadań.
 
 ### 3.2 Odejście lub usunięcie członka (`services/membership.py`)
@@ -247,7 +248,7 @@ Rodzaj wiersza:
 `remove_member(membership)` w jednej transakcji, wspólne dla „opuść mieszkanie” i „usuń członka”:
 1. usuwa osobę z `rotation_member`; pusta rotacja zmienia tryb serii na `pool`,
 2. szablony `fixed` przypisane do tej osoby przechodzą w tryb `pool`,
-3. niewykonane wystąpienia z terminem ≥ dziś w zmienionych seriach są generowane od nowa (przy zmianie *n* kolejka rotacji się przesuwa, co świadomie akceptujemy),
+3. niewykonane wystąpienia z terminem ≥ dziś w zmienionych seriach dostają osoby z nowej kolejki (przy zmianie *n* kolejka rotacji się przesuwa, co świadomie akceptujemy); terminy przypisane ręcznie innym osobom zostają,
 4. pozostałe niewykonane zadania przypisane do tej osoby wracają do puli (`assignee_id = NULL`),
 5. usuwa wiersz `membership`. Wykonane zadania zostają jako historia.
 

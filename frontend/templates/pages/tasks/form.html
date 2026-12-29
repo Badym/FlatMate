@@ -17,13 +17,17 @@
       {{ form_field(form.description, icon="bi-text-paragraph", attrs={"maxlength": 1000, "rows": 4}) }}
       {{ form_field(form.task_type_id, icon="bi-tag") }}
       {{ form_field(form.recurrence, icon="bi-arrow-repeat") }}
+      {%- if task and task.is_template %}
+      {{ form_field(form.due_date, icon="bi-calendar-event", help="Termin pierwszego wystąpienia. Zmiana tego terminu albo częstotliwości układa przyszłe terminy od nowa, także wzięte przez kogoś. Inne zmiany zachowują, kto ma który termin.") }}
+      {%- else %}
       {{ form_field(form.due_date, icon="bi-calendar-event", help="Dla zadania cyklicznego: termin pierwszego wystąpienia.") }}
+      {%- endif %}
       {{ form_field(form.assignee_id, icon="bi-person") }}
       {%- if can_rotate %}
       {%- set rotation_errors = form.rotation_member_ids.errors %}
       <fieldset class="mb-3" data-fm-rotation-fields>
         <legend class="form-label fs-6">{{ form.rotation_member_ids.label.text }}</legend>
-        <div class="form-text mb-2">Tylko dla rotacji w zadaniu cyklicznym. Kolejne terminy dostają kolejne osoby w tej kolejności.</div>
+        <div class="form-text mb-2">Tylko dla rotacji w zadaniu cyklicznym. Kolejne terminy dostają kolejne osoby w tej kolejności.{% if not is_admin %} Kolejkę z innymi osobami zmienia administrator.{% endif %}</div>
         {%- for option in form.rotation_member_ids %}
         <div class="form-check">
           {{ option(class_="form-check-input") }}
