@@ -32,6 +32,7 @@ from backend.services.flat_service import (
     MembershipNotFound,
 )
 from backend.services.task_service import InvalidTaskFilter, TaskService
+from backend.services.task_status import group_by_display_status
 
 bp = Blueprint("flats", __name__, url_prefix="/flats")
 join_bp = Blueprint("join", __name__)
@@ -88,10 +89,12 @@ def detail(flat_id: int) -> str:
     except InvalidTaskFilter:
         abort(400)
     empty_title, empty_text = TASK_LIST_EMPTY_STATES[list_filter]
+    memberships = FlatService().list_members(flat_id, include_requests=g.membership.is_admin)
     return render_template(
         "pages/flats/detail.html",
         flat=g.flat,
-        members=FlatService().list_members(flat_id),
+        members=[item for item in memberships if item.status is MembershipStatus.ACTIVE],
+        pending_requests=sum(item.status is MembershipStatus.PENDING for item in memberships),
         membership=g.membership,
         today=today,
         calendar=CalendarService().month(flat_id, month, today),
@@ -99,6 +102,7 @@ def detail(flat_id: int) -> str:
         month_key=month.key if http_request.args.get("month") else None,
         summary=task_service.summary(flat_id, current_user.id, today),
         tasks=tasks,
+        task_groups=group_by_display_status(tasks, today),
         list_filter=list_filter,
         filter_options=TASK_LIST_FILTERS,
         empty_title=empty_title,

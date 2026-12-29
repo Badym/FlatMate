@@ -59,9 +59,11 @@ def test_counts_open_tasks_without_series_templates(client, login, make_user, ma
     task_type = default_task_types[0]
 
     def task(**fields) -> Task:
-        return Task(flat=flat, task_type=task_type, title="Zadanie", due_date=date.today(), **fields)
+        fields.setdefault("due_date", date.today())
+        return Task(flat=flat, task_type=task_type, title="Zadanie", **fields)
 
-    template = task(recurrence=Recurrence.WEEKLY)
+    # Seria startuje za dwa miesiące, więc lista mieszkań nie dopisuje jej wystąpień.
+    template = task(recurrence=Recurrence.WEEKLY, due_date=date.today() + timedelta(days=60))
     db.session.add_all(
         [
             task(),
@@ -618,3 +620,102 @@ def test_flat_card_shows_my_and_overdue_tasks(client, login, make_user, make_fla
 
     assert "Twoje: 1" in html
     assert "Zaległe: 1" in html
+
+
+def _open_panels(html: str) -> dict[str, bool]:
+    import re
+
+    return {
+        name: bool(is_open)
+        for name, is_open in re.findall(r'<details class="fm-panel-details" data-fm-panel="(\w+)"( open)?>', html)
+    }
+
+
+def test_flat_page_panels_follow_saved_choice(client, login, make_user, make_flat) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+
+    assert _open_panels(client.get(f"/flats/{flat.id}").get_data(as_text=True)) == {
+        "members": False, "calendar": True, "tasks": True,
+    }
+
+    client.set_cookie("fm_panels", "calendar:0|tasks:0|members:1")
+    assert _open_panels(client.get(f"/flats/{flat.id}").get_data(as_text=True)) == {
+        "members": True, "calendar": False, "tasks": False,
+    }
+    # Kafelek licznika prowadzi do listy z filtrem, więc lista musi być widoczna.
+    filtered = client.get(f"/flats/{flat.id}", query_string={"filter": "pool"}).get_data(as_text=True)
+    assert _open_panels(filtered)["tasks"] is True
+
+
+@pytest.mark.security
+@pytest.mark.parametrize(
+    "cookie",
+    [
+        '"><script>alert(1)</script>',
+        "calendar:2|tasks:yes|admin:1|members",
+        "members:1" + "|x:1" * 200,
+    ],
+)
+def test_flat_page_ignores_unexpected_panel_cookie(client, login, make_user, make_flat, cookie: str) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    login(admin)
+    client.set_cookie("fm_panels", cookie)
+
+    response = client.get(f"/flats/{flat.id}")
+
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert "<script>alert(1)</script>" not in html
+    assert _open_panels(html) == {"members": False, "calendar": True, "tasks": True}
+
+
+@pytest.mark.security
+def test_only_admin_sees_join_requests_on_flat_page(client, login, make_user, make_flat, add_member) -> None:
+    admin, member = make_user(), make_user()
+    flat = make_flat(admin=admin)
+    add_member(flat, member)
+    add_member(flat, make_user(display_name="Czekający Czesiek"), status=MembershipStatus.PENDING)
+
+    login(member)
+    member_html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+    login(admin)
+    admin_html = client.get(f"/flats/{flat.id}").get_data(as_text=True)
+
+    assert "1 prośba" in admin_html and "Rozpatrz prośby" in admin_html
+    assert "prośb" not in member_html
+    assert "Czekający Czesiek" not in admin_html
+    assert f'href="/flats/{flat.id}/invites"' not in member_html
+
+
+def test_task_list_shows_urgent_groups_first_and_done_last(
+    client, login, make_user, make_flat, default_task_types
+) -> None:
+    admin = make_user()
+    flat = make_flat(admin=admin)
+    today = date.today()
+    for title, due, assignee_id, status in [
+        ("Wykonane pranie", today - timedelta(days=9), admin.id, TaskStatus.DONE),
+        ("Spóźnione okna", today - timedelta(days=2), admin.id, TaskStatus.OPEN),
+        ("Dzisiejsze śmieci", today, admin.id, TaskStatus.OPEN),
+        ("Wolne zakupy", today + timedelta(days=1), None, TaskStatus.OPEN),
+        ("Przyszły odkurzacz", today + timedelta(days=3), admin.id, TaskStatus.OPEN),
+    ]:
+        db.session.add(Task(
+            flat=flat, task_type=default_task_types[0], created_by=admin, title=title, due_date=due,
+            assignee_id=assignee_id, status=status,
+            done_at=utcnow() if status is TaskStatus.DONE else None,
+            done_by_id=admin.id if status is TaskStatus.DONE else None,
+        ))
+    db.session.commit()
+    login(admin)
+
+    section = _task_list_section(client.get(f"/flats/{flat.id}").get_data(as_text=True))
+
+    groups = ["overdue", "today", "pool", "upcoming", "done"]
+    positions = [section.index(f"fm-task-group-{group}") for group in groups]
+    assert positions == sorted(positions)
+    titles = ["Spóźnione okna", "Dzisiejsze śmieci", "Wolne zakupy", "Przyszły odkurzacz", "Wykonane pranie"]
+    assert [section.index(title) for title in titles] == sorted(section.index(title) for title in titles)

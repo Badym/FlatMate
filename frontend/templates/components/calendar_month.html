@@ -2,6 +2,10 @@
   Kalendarz miesiąca mieszkania. Style: css/components/calendar.css
   calendar: CalendarMonth z services/calendar_service.py (albo makieta o tych samych polach).
   Na telefonie tabela zamienia się w listę dni z zadaniami (samym CSS).
+  title=False: bez nagłówka z miesiącem (np. gdy miesiąc jest już w nagłówku panelu); tabela dostaje wtedy
+    ukryty podpis <caption>, żeby czytnik ekranu nadal wiedział, który to miesiąc.
+  legend=True: legenda oznaczeń (kolor osoby, zaległe, do wzięcia, planowane, wykonane).
+  anchor: kotwica dopisywana do linków nawigacji, żeby po zmianie miesiąca strona nie wracała na górę.
 -#}
 {% set ENTRY_STATUS_LABELS = {
   "open": "do zrobienia",
@@ -10,27 +14,46 @@
   "pool": "do wzięcia",
   "planned": "planowane",
 } %}
+{% set LEGEND = (
+  ("open", "do zrobienia (kolor osoby)"),
+  ("overdue", "zaległe"),
+  ("pool", "do wzięcia"),
+  ("planned", "planowane"),
+  ("done", "wykonane"),
+) %}
 {% set WEEKDAY_FULL_NAMES = ("poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela") %}
 
-{% macro calendar_month(calendar, flat_id, list_filter="all") -%}
+{% macro calendar_month(calendar, flat_id, list_filter="all", title=true, legend=false, anchor=none) -%}
 {%- set filter_param = list_filter if list_filter != "all" else None -%}
 <div class="fm-month-head">
+  {%- if title %}
   <h2 class="h5 fw-bold mb-0 fm-month-title" id="calendar-title">{{ calendar.month.label }}</h2>
-  <nav class="d-flex align-items-center gap-2" aria-label="Nawigacja kalendarza">
+  {%- endif %}
+  {%- if legend %}
+  <ul class="fm-month-legend" aria-label="Legenda kalendarza">
+    {%- for status, label in LEGEND %}
+    <li><span class="fm-event fm-event-{{ status }} fm-legend-swatch{{ ' u-color-0' if status != 'pool' }}" aria-hidden="true"></span>{{ label }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  <nav class="fm-month-nav" aria-label="Nawigacja kalendarza">
     {%- if calendar.previous %}
-    <a class="btn btn-neutral btn-icon btn-sm" href="{{ url_for('flats.detail', flat_id=flat_id, month=calendar.previous.key, filter=filter_param) }}" aria-label="Poprzedni miesiąc">
+    <a class="btn btn-neutral btn-icon btn-sm" href="{{ url_for('flats.detail', flat_id=flat_id, month=calendar.previous.key, filter=filter_param, _anchor=anchor) }}" aria-label="Poprzedni miesiąc">
       <i class="bi bi-chevron-left" aria-hidden="true"></i>
     </a>
     {%- endif %}
-    <a class="btn btn-neutral btn-sm" href="{{ url_for('flats.detail', flat_id=flat_id, filter=filter_param) }}">Dziś</a>
+    <a class="btn btn-neutral btn-sm" href="{{ url_for('flats.detail', flat_id=flat_id, filter=filter_param, _anchor=anchor) }}">Dziś</a>
     {%- if calendar.next %}
-    <a class="btn btn-neutral btn-icon btn-sm" href="{{ url_for('flats.detail', flat_id=flat_id, month=calendar.next.key, filter=filter_param) }}" aria-label="Następny miesiąc">
+    <a class="btn btn-neutral btn-icon btn-sm" href="{{ url_for('flats.detail', flat_id=flat_id, month=calendar.next.key, filter=filter_param, _anchor=anchor) }}" aria-label="Następny miesiąc">
       <i class="bi bi-chevron-right" aria-hidden="true"></i>
     </a>
     {%- endif %}
   </nav>
 </div>
-<table class="fm-month" aria-labelledby="calendar-title">
+<table class="fm-month"{% if title %} aria-labelledby="calendar-title"{% endif %}>
+  {%- if not title %}
+  <caption class="visually-hidden">{{ calendar.month.label }}</caption>
+  {%- endif %}
   <thead>
     <tr>
       {%- for name in calendar.weekday_names %}

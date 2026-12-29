@@ -81,6 +81,38 @@
   text-transform: uppercase;
 }
 
+.fm-month-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+/* Legenda oznaczeń: próbki to te same klasy .fm-event co wpisy w dniach. */
+.fm-month-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  margin: 0;
+  padding: 0;
+  color: var(--fm-muted);
+  font-size: 0.78rem;
+  list-style: none;
+}
+
+.fm-month-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.fm-month-legend .fm-legend-swatch {
+  width: 1.15rem;
+  height: 0.8rem;
+  padding: 0;
+  border-radius: 0.25rem;
+}
+
 /* Odstępy między dniami przez border-spacing; ujemny margines wyrównuje krawędzie z nagłówkiem. */
 .fm-month {
   width: calc(100% + 0.7rem);

@@ -101,10 +101,9 @@ def test_task_item_shows_person_and_actions_from_caller(app) -> None:
     assert '<button class="akcja">Wykonane</button>' in html
 
 
-def test_calendar_month_marks_planned_done_and_pool_entries(app) -> None:
+def _december(person: User):
     from backend.services.calendar_service import CalendarDay, CalendarEntry, CalendarMonth, MonthRef
 
-    person = User(display_name="Ola Nowak", color_index=3)
     today = CalendarDay(
         date(2026, 12, 7), True, True,
         [
@@ -114,7 +113,11 @@ def test_calendar_month_marks_planned_done_and_pool_entries(app) -> None:
         ],
     )
     outside = CalendarDay(date(2026, 11, 30), False, False, [])
-    month = CalendarMonth(MonthRef(2026, 12), [[outside] + [today] * 6], MonthRef(2026, 11), None)
+    return CalendarMonth(MonthRef(2026, 12), [[outside] + [today] * 6], MonthRef(2026, 11), None)
+
+
+def test_calendar_month_marks_planned_done_and_pool_entries(app) -> None:
+    month = _december(User(display_name="Ola Nowak", color_index=3))
 
     html = _render(
         app,
@@ -130,3 +133,78 @@ def test_calendar_month_marks_planned_done_and_pool_entries(app) -> None:
     assert 'aria-label="Poprzedni miesiąc"' in html
     assert 'aria-label="Następny miesiąc"' not in html
     assert "month=2026-11" in html and "filter=pool" in html
+    assert "fm-month-legend" not in html
+
+
+def test_calendar_month_in_panel_has_caption_legend_and_anchor(app) -> None:
+    month = _december(User(display_name="Ola Nowak", color_index=3))
+
+    html = _render(
+        app,
+        '{% from "components/calendar_month.html" import calendar_month %}'
+        '{{ calendar_month(month, 1, title=false, legend=true, anchor="kalendarz") }}',
+        month=month,
+    )
+
+    assert 'id="calendar-title"' not in html
+    assert '<caption class="visually-hidden">grudzień 2026</caption>' in html
+    assert 'aria-label="Legenda kalendarza"' in html and "do zrobienia (kolor osoby)" in html
+    assert "month=2026-11#kalendarz" in html
+
+
+def test_task_group_title_and_row_without_status_badge(app) -> None:
+    task = {
+        "title": "Umyć okna", "icon": "bi-stars", "due": "Wczoraj", "status": "overdue",
+        "mode": "once", "assignee": User(display_name="Ola Nowak", color_index=2),
+    }
+
+    html = _render(
+        app,
+        '{% from "components/task_item.html" import task_item, task_group_title %}'
+        '{{ task_group_title("overdue", 2) }}{{ task_item(task, show_status=False) }}',
+        task=task,
+    )
+
+    assert '<h3 class="fm-task-group-title fm-task-group-overdue">' in html
+    assert '<span class="fm-task-group-count">2</span>' in html
+    assert html.count("Zaległe") == 1
+    assert "fm-task-overdue" in html
+
+
+PANEL = (
+    '{% from "components/panel.html" import panel %}'
+    '{% set meta %}<span class="dodatek">awatary</span>{% endset %}'
+    '{% call panel("members", "Członkowie", "bi-people", anchor="czlonkowie", default_open=false,'
+    ' count=3, subtitle="Administrator: Ola", meta=meta) %}<p>Lista osób</p>{% endcall %}'
+)
+
+
+def test_panel_renders_header_and_content(app) -> None:
+    html = _render(app, PANEL)
+
+    assert '<section class="fm-card fm-panel" id="czlonkowie" aria-labelledby="panel-members-title">' in html
+    assert '<details class="fm-panel-details" data-fm-panel="members">' in html
+    assert '<h2 class="fm-panel-title" id="panel-members-title">Członkowie</h2>' in html
+    assert '<span class="fm-badge">3</span>' in html
+    assert '<span class="fm-panel-subtitle">Administrator: Ola</span>' in html
+    assert '<span class="fm-panel-meta"><span class="dodatek">awatary</span></span>' in html
+    assert "<p>Lista osób</p>" in html
+
+
+def test_panel_opens_as_user_left_it(app) -> None:
+    with app.test_request_context(headers={"Cookie": "fm_panels=members:1"}):
+        html = render_template_string(PANEL)
+
+    assert '<details class="fm-panel-details" data-fm-panel="members" open>' in html
+
+
+def test_forced_panel_stays_open_and_heading_level_is_configurable(app) -> None:
+    source = (
+        '{% from "components/panel.html" import panel %}'
+        '{% call panel("tasks", "Zadania", "bi-list-check", force_open=true, level=3) %}…{% endcall %}'
+    )
+    with app.test_request_context(headers={"Cookie": "fm_panels=tasks:0"}):
+        html = render_template_string(source)
+
+    assert '<details class="fm-panel-details" data-fm-panel="tasks" open>' in html
+    assert '<h3 class="fm-panel-title" id="panel-tasks-title">Zadania</h3>' in html

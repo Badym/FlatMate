@@ -57,10 +57,11 @@ Komponenty korzystające z kontekstu żądania (`config`, `request`, `current_us
 | `form_field()` | components/form_field.html | components/form-field.css | components/password-toggle.js, password-meter.js |
 | `avatar()`, `avatar_stack()` | components/avatar.html | components/avatar.css | – |
 | `badge()`, `status_badge()`, `mode_badge()` | components/badge.html | components/badge.css | – |
-| `task_item()` | components/task_item.html | components/task-item.css | – |
+| `task_item()`, `task_group_title()` | components/task_item.html | components/task-item.css | – |
 | `calendar_month()` | components/calendar_month.html | components/calendar.css | – |
 | `task_filters()` | components/task_filters.html | components/button.css (`.fm-segmented`) | – |
 | `stat_card()` | components/stat_card.html | components/card.css | – |
+| `panel()` | components/panel.html | components/panel.css | components/panel.js |
 | `empty_state()` | components/empty_state.html | components/empty-state.css | – |
 | `user_menu()` | components/user_menu.html | components/user-menu.css | Bootstrap dropdown |
 | `color_picker()` | components/color_picker.html | components/color-picker.css | – |
@@ -69,7 +70,16 @@ Komponenty korzystające z kontekstu żądania (`config`, `request`, `current_us
 
 Filtr `plural` odmienia słowa po liczebniku: `{{ n }} {{ n|plural("zadanie", "zadania", "zadań") }}`. Filtr `due_label` skraca termin (`{{ task.due_date|due_label(today) }}` → „Dziś”, „Jutro”, „Pt, 11 gru”), a funkcja `task_status(task, today)` zwraca stan zadania dla `task_item` (dziś, zaległe, pula, zaplanowane, wykonane), ten sam co w kalendarzu.
 
-Przyciski akcji zadania (formularze „Biorę”, „Wykonane”, edycja) przekazuje się do `task_item` blokiem `call`. Formularz zadania korzysta z modułu `js/components/task-form.js` (`data-fm-task-form`): lista osób do rotacji jest widoczna tylko dla serii z rotacją.
+Przyciski akcji zadania (formularze „Biorę”, „Wykonane”, edycja) przekazuje się do `task_item` blokiem `call`. Na liście w grupach (`task_group_title`, kolejność z `group_by_display_status` w `services/task_status.py`) wiersz dostaje `show_status=False`, bo stan podaje nagłówek grupy. `calendar_month` przyjmuje `title=false` (miesiąc w nagłówku panelu, w tabeli ukryty `<caption>`), `legend=true` i `anchor` dla linków nawigacji. Formularz zadania korzysta z modułu `js/components/task-form.js` (`data-fm-task-form`): lista osób do rotacji jest widoczna tylko dla serii z rotacją.
+
+Zwijany panel (`panel()`) to karta z nagłówkiem `<summary>` wewnątrz `<details>`, więc zwija się także bez JavaScriptu. Moduł `js/components/panel.js` zapisuje wybór w ciasteczku `fm_panels` (np. `calendar:0|members:1`), a funkcja `panel_open(nazwa, domyślnie)` z `backend/controllers/panel_state.py` czyta je przy renderowaniu, więc panel od razu przychodzi zwinięty albo rozwinięty, bez mrugnięcia. Ciasteczko to tylko preferencja widoku: nieznane wpisy są pomijane, a za długie ciasteczko w całości. W nagłówku panelu nie ma linków ani przycisków (cały nagłówek jest przyciskiem zwijania); akcje idą do treści albo do stopki `.fm-panel-footer`.
+
+```jinja
+{% set meta %}{{ avatar_stack(users) }}{% endset %}
+{% call panel("members", "Członkowie", "bi-people", anchor="czlonkowie", default_open=false, count=3, meta=meta) %}
+  …lista…
+{% endcall %}
+```
 
 Wszystkie komponenty na przykładowych danych są w bibliotece pod `/_ui/` (tylko tryb deweloperski).
 

@@ -10,3 +10,24 @@
 .fm-member-row + .fm-member-row {
   border-top: 1px dashed var(--fm-border);
 }
+
+.fm-member-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.fm-member-name,
+.fm-member-email {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fm-member-name {
+  font-weight: 600;
+}
+
+.fm-member-email {
+  color: var(--fm-muted);
+  font-size: 0.8rem;
+}

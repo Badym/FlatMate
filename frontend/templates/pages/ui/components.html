@@ -1,18 +1,20 @@
 {#- Biblioteka komponentów (ui.components, tylko dev). Style: css/pages/ui-components.css -#}
 {% extends "layouts/base.html" %}
-{% from "components/avatar.html" import avatar %}
+{% from "components/avatar.html" import avatar, avatar_stack %}
 {% from "components/badge.html" import badge, status_badge, mode_badge %}
 {% from "components/empty_state.html" import empty_state %}
 {% from "components/flash_messages.html" import flash %}
 {% from "components/stat_card.html" import stat_card %}
-{% from "components/task_item.html" import task_item %}
+{% from "components/task_item.html" import task_item, task_group_title %}
 {% from "components/calendar_month.html" import calendar_month %}
 {% from "components/task_filters.html" import task_filters %}
+{% from "components/panel.html" import panel %}
 
 {% block title %}Komponenty · FlatMate{% endblock %}
 
 {% set sections = [
   ("pulpit", "Pulpit mieszkania"),
+  ("panel", "Panel zwijany"),
   ("kalendarz", "Kalendarz"),
   ("miesiac", "Kalendarz miesiąca"),
   ("kolory", "Kolory użytkowników"),
@@ -78,6 +80,34 @@
         </div>
       </section>
 
+      <section class="fm-ui-section" id="panel">
+        <h2 class="fm-ui-title">Panel zwijany</h2>
+        <p class="text-body-secondary">Karta strony mieszkania (<code>components/panel.html</code>). Kliknięcie nagłówka zwija i rozwija treść; wybór zostaje po odświeżeniu (ciasteczko <code>fm_panels</code>, moduł <code>panel.js</code>). Liczba, podpis i dodatki po prawej są widoczne także po zwinięciu.</p>
+        {%- set admin_demo = members|selectattr("role", "equalto", "admin")|first %}
+        {%- set members_meta %}{{ avatar_stack(members) }}{% endset %}
+        <div class="d-grid gap-3">
+          {% call panel("uimembers", "Członkowie", "bi-people", count=members|length, subtitle="Administrator: " ~ admin_demo.display_name, meta=members_meta, level=3) %}
+            {%- for member in members %}
+            <div class="fm-member-row">
+              {{ avatar(member, "sm") }}
+              <div class="fm-member-info"><div class="fm-member-name">{{ member.display_name }}</div></div>
+              {%- if member.role == "admin" %}
+              {{ badge("admin", "bi-star-fill", "primary") }}
+              {%- endif %}
+            </div>
+            {%- endfor %}
+          {% endcall %}
+          {% call panel("uitasks", "Zadania", "bi-list-check", default_open=false, count=tasks|length, subtitle="Domyślnie zwinięty: default_open=false", level=3) %}
+            {%- for task in tasks %}
+            <div class="fm-task-group">
+              {{ task_group_title(task.status, 1, level=4) }}
+              {{ task_item(task, interactive=True, show_status=False) }}
+            </div>
+            {%- endfor %}
+          {% endcall %}
+        </div>
+      </section>
+
       <section class="fm-ui-section" id="kalendarz">
         <h2 class="fm-ui-title">Kalendarz</h2>
         <div class="fm-card p-3 p-md-4">
@@ -109,9 +139,9 @@
 
       <section class="fm-ui-section" id="miesiac">
         <h2 class="fm-ui-title">Kalendarz miesiąca</h2>
-        <p class="text-body-secondary">Strona mieszkania. Kolor to osoba, przerywana ramka to termin planowany (seria poza horyzontem zapisu), przekreślenie to zadanie wykonane, czerwona ramka to zaległe. Na telefonie zostają tylko dni z zadaniami.</p>
+        <p class="text-body-secondary">Strona mieszkania. Kolor to osoba, przerywana ramka to termin planowany (seria poza horyzontem zapisu), przekreślenie to zadanie wykonane, czerwona ramka to zaległe. Na telefonie zostają tylko dni z zadaniami. Na stronie mieszkania miesiąc jest w nagłówku panelu (<code>title=false</code>), a nad siatką legenda (<code>legend=true</code>).</p>
         <div class="fm-card p-3 p-md-4 mb-3">
-          {{ calendar_month(month, 0, "all") }}
+          {{ calendar_month(month, 0, "all", legend=true) }}
         </div>
         <h3 class="h6 fw-bold">Filtry listy zadań</h3>
         {{ task_filters(filter_options, "mine", 0) }}

@@ -323,8 +323,10 @@ def test_flat_page_calendar_shows_tasks_and_leads_to_next_month(
     assert "Podlać kwiaty" in page
     assert "Wynieść śmieci" in page
 
-    next_link = re.search(r'href="([^"]*\?month=\d{4}-\d{2})"[^>]*aria-label="Następny miesiąc"', page)
+    next_link = re.search(r'href="([^"]*\?month=\d{4}-\d{2})(#[\w-]+)?"[^>]*aria-label="Następny miesiąc"', page)
     assert next_link is not None
+    # Po zmianie miesiąca strona przewija się do kalendarza, a nie na górę.
+    assert next_link.group(2) == "#kalendarz"
     next_page = client.get(next_link.group(1).replace("&amp;", "&"))
     assert next_page.status_code == 200
     assert "Wynieść śmieci" in next_page.get_data(as_text=True)

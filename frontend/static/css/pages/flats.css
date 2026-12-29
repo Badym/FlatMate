@@ -40,46 +40,25 @@
   box-shadow: var(--fm-ring);
 }
 
-.fm-collapsible > summary {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  cursor: pointer;
-  list-style: none;
+/* Panele jeden pod drugim, na całą szerokość (komponent panel). */
+.fm-flat-panels {
+  display: grid;
+  gap: 1rem;
 }
 
-.fm-collapsible > summary::-webkit-details-marker {
-  display: none;
-}
+/* Telefon: przyciski zadania schodzą pod tytuł, żeby tytuł nie był ucięty do kilku liter. */
+@media (max-width: 575.98px) {
+  .fm-flat-tasks .fm-task {
+    flex-wrap: wrap;
+  }
 
-.fm-collapsible > summary:focus-visible {
-  outline: none;
-  border-radius: var(--fm-radius-sm);
-  box-shadow: var(--fm-ring);
-}
+  .fm-flat-tasks .fm-task-body {
+    flex: 1 1 calc(100% - 3.5rem);
+  }
 
-.fm-collapsible-icon {
-  margin-left: auto;
-  transition: transform 0.15s ease;
-}
-
-.fm-collapsible[open] .fm-collapsible-icon {
-  transform: rotate(180deg);
-}
-
-/* Wąska kolumna listy: przyciski zadania schodzą pod tytuł, gdy brakuje miejsca. */
-.fm-flat-tasks .fm-task {
-  flex-wrap: wrap;
-}
-
-.fm-flat-tasks .fm-task-body {
-  flex: 1 1 9rem;
-}
-
-@media (min-width: 1200px) {
-  .fm-flat-tasks .fm-task-list {
-    max-height: 44rem;
-    overflow-y: auto;
+  .fm-flat-tasks .fm-task-side {
+    width: 100%;
+    justify-content: flex-end;
   }
 }
 

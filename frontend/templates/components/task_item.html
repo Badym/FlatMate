@@ -3,13 +3,22 @@
   task: {title, icon, due, status, mode, assignee}
     status: today | overdue | pool | upcoming | done; mode: rotation | fixed | pool | once
   interactive=False: makieta bez elementów fokusowalnych (np. w hero strony głównej).
+  show_status=False: bez plakietki stanu, gdy stan podaje już nagłówek grupy (task_group_title).
   Prawdziwe akcje (formularze „Biorę”, „Wykonane”, edycja) przekazuje się blokiem call:
     {% call task_item(view) %}<form …>…</form>{% endcall %}
 -#}
 {% from "components/avatar.html" import avatar %}
-{% from "components/badge.html" import status_badge, MODE_LABELS %}
+{% from "components/badge.html" import status_badge, MODE_LABELS, STATUS_BADGES %}
 
-{% macro task_item(task, interactive=False) -%}
+{#- Nagłówek grupy zadań o jednym stanie, np. „Zaległe 3”; ikona i nazwa jak w plakietce stanu. -#}
+{% macro task_group_title(status, count, level=3) -%}
+{%- set variant, icon, label = STATUS_BADGES[status] -%}
+<h{{ level }} class="fm-task-group-title fm-task-group-{{ status }}">
+  <i class="bi {{ icon }}" aria-hidden="true"></i>{{ label }}<span class="fm-task-group-count">{{ count }}</span>
+</h{{ level }}>
+{%- endmacro %}
+
+{% macro task_item(task, interactive=False, show_status=True) -%}
 {%- set mode_icon, mode_label = MODE_LABELS[task.mode] -%}
 <div class="fm-task fm-task-{{ task.status }}">
   <span class="fm-icon-chip fm-icon-chip-sm"><i class="bi {{ 'bi-check-lg' if task.status == 'done' else task.icon }}" aria-hidden="true"></i></span>
@@ -21,7 +30,9 @@
     </div>
   </div>
   <div class="fm-task-side">
+    {%- if show_status %}
     <span class="d-none d-sm-inline-flex">{{ status_badge(task.status) }}</span>
+    {%- endif %}
     {%- if caller %}
       {%- if task.assignee %}{{ avatar(task.assignee, "sm") }}{% endif %}
       {{ caller() }}

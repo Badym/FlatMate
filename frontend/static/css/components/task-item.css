@@ -74,3 +74,38 @@
 .fm-task-side form {
   margin: 0;
 }
+
+/* Grupy na liście zadań (task_group_title): zaległe, na dziś, do wzięcia, zaplanowane, wykonane. */
+.fm-task-group + .fm-task-group {
+  margin-top: 1.5rem;
+}
+
+.fm-task-group-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.6rem;
+  color: var(--fm-muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.fm-task-group-overdue {
+  color: #dc2626;
+}
+
+[data-bs-theme="dark"] .fm-task-group-overdue {
+  color: #f87171;
+}
+
+.fm-task-group-count {
+  margin-left: 0.15rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: var(--fm-surface-2);
+  color: var(--fm-muted);
+  font-size: 0.72rem;
+  letter-spacing: 0;
+}

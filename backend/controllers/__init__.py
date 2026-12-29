@@ -19,6 +19,7 @@ from backend.controllers import (
     ui_controller,
 )
 from backend.controllers.error_controller import register_error_handlers
+from backend.controllers.panel_state import panel_open
 from backend.services.task_status import display_status
 
 SHORT_WEEKDAYS = ("Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd")
@@ -39,6 +40,7 @@ def register_controllers(app: Flask) -> None:
     app.add_template_filter(plural_pl, "plural")
     app.add_template_filter(due_label, "due_label")
     app.add_template_global(display_status, "task_status")
+    app.add_template_global(panel_open, "panel_open")
 
     @app.context_processor
     def inject_template_globals() -> dict[str, object]:

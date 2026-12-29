@@ -132,9 +132,9 @@ docker compose --profile test run --rm --build tests pytest -m security -v
 
 | Kategoria | Marker | Testów | Zakres |
 | --- | --- | --- | --- |
-| Jednostkowe | `unit` | 314 | pojedyncze funkcje: rejestracja, logowanie, profil i awatar, mieszkania i zaproszenia, zadania i filtry, „Biorę” i „Wykonane”, terminy i rotacja serii, kalendarz, modele, repozytoria, konfiguracja |
+| Jednostkowe | `unit` | 342 | pojedyncze funkcje: rejestracja, logowanie, profil i awatar, mieszkania i zaproszenia, zadania i filtry, „Biorę” i „Wykonane”, terminy i rotacja serii, kalendarz, zwijane panele i grupy listy zadań, modele, repozytoria, konfiguracja |
 | Integracyjne | `integration` | 8 | scenariusze użytkownika w `tests/integration/`: konto i profil, zmiana hasła, dołączenie przez zaproszenie, zadanie od dodania do usunięcia, przekazanie mieszkania, „Biorę” i „Wykonane”, rotacja serii, kalendarz strony mieszkania |
-| Bezpieczeństwa | `security` | 140 | cudze mieszkania i zadania, wyścigi przy „Biorę” i „Wykonane”, rotacja tylko przez admina, zakres miesiąca w kalendarzu, za krótkie hasło, blokada konta i limity prób, sesje, CSRF, XSS, nagłówki, przekierowania, złośliwe pliki |
+| Bezpieczeństwa | `security` | 156 | cudze mieszkania i zadania, wyścigi przy „Biorę” i „Wykonane”, rotacja tylko przez admina, zakres miesiąca w kalendarzu, prośby o dołączenie tylko dla admina, podrobione ciasteczko paneli, za krótkie hasło, blokada konta i limity prób, sesje, CSRF, XSS, nagłówki, przekierowania, złośliwe pliki |
 | Endpoint | `endpoint` | 4 | `/health` zwraca 200 i `{"status": "ok"}`, `/ready` sprawdza bazę |
 
 Wynik zawiera pokrycie kodu (wymagane minimum 80%). Te same testy uruchamia automatycznie CI (niżej).

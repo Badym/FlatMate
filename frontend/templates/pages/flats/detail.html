@@ -1,10 +1,12 @@
 {% extends "layouts/base.html" %}
-{% from "components/avatar.html" import avatar_stack %}
+{% from "components/avatar.html" import avatar, avatar_stack %}
+{% from "components/badge.html" import badge %}
 {% from "components/calendar_month.html" import calendar_month %}
 {% from "components/empty_state.html" import empty_state %}
+{% from "components/panel.html" import panel %}
 {% from "components/stat_card.html" import stat_card %}
 {% from "components/task_filters.html" import task_filters %}
-{% from "components/task_item.html" import task_item %}
+{% from "components/task_item.html" import task_item, task_group_title %}
 
 {% block title %}{{ flat.name }} · FlatMate{% endblock %}
 
@@ -23,35 +25,77 @@
 </a>
 {%- endmacro %}
 
+{#- Przycisk zadania („Biorę” albo „Wykonane”) i menu ⋯ z edycją i usuwaniem dla autora lub admina. -#}
+{% macro task_actions(task) -%}
+{%- if not task.is_done %}
+  {%- if task.assignee_id is none %}
+  <form method="post" action="{{ url_for('tasks.claim', flat_id=flat.id, task_id=task.id) }}">
+    {{ list_state() }}
+    <button class="btn btn-soft btn-sm" type="submit"><i class="bi bi-hand-index-thumb" aria-hidden="true"></i>Biorę</button>
+  </form>
+  {%- elif task.assignee_id == current_user.id or membership.is_admin %}
+  <form method="post" action="{{ url_for('tasks.done', flat_id=flat.id, task_id=task.id) }}">
+    {{ list_state() }}
+    <button class="btn btn-soft btn-sm" type="submit"><i class="bi bi-check2" aria-hidden="true"></i>Wykonane</button>
+  </form>
+  {%- endif %}
+
+  {%- set can_edit_series = task.is_occurrence and (membership.is_admin or task.parent.created_by_id == current_user.id) %}
+  {%- set can_edit_task = not task.is_occurrence and (membership.is_admin or task.created_by_id == current_user.id) %}
+  {%- if can_edit_series or can_edit_task %}
+  <div class="dropdown">
+    <button class="btn btn-ghost btn-icon btn-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Więcej: {{ task.title }}">
+      <i class="bi bi-three-dots-vertical" aria-hidden="true"></i>
+    </button>
+    <ul class="dropdown-menu dropdown-menu-end fm-dropdown">
+      {%- if can_edit_series %}
+      <li>
+        <a class="dropdown-item" href="{{ url_for('tasks.edit', flat_id=flat.id, task_id=task.parent_task_id) }}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>Edytuj serię</a>
+      </li>
+      {%- else %}
+      <li>
+        <a class="dropdown-item" href="{{ url_for('tasks.edit', flat_id=flat.id, task_id=task.id) }}"><i class="bi bi-pencil" aria-hidden="true"></i>Edytuj</a>
+      </li>
+      <li><hr class="dropdown-divider"></li>
+      <li>
+        <form method="post" action="{{ url_for('tasks.delete', flat_id=flat.id, task_id=task.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="dropdown-item text-danger" type="submit"><i class="bi bi-trash3" aria-hidden="true"></i>Usuń</button>
+        </form>
+      </li>
+      {%- endif %}
+    </ul>
+  </div>
+  {%- endif %}
+{%- endif %}
+{%- endmacro %}
+
 {% block content %}
-{%- set active_members = members|selectattr("status", "equalto", "active")|list %}
+{%- set admin_member = members|selectattr("is_admin")|first %}
 <div class="container py-5">
   <header class="fm-page-header">
     <div>
       <span class="fm-eyebrow">Mieszkanie</span>
       <h1 class="fm-page-title">{{ flat.name }}</h1>
-      <div class="d-flex align-items-center gap-2 mt-2">
-        {{ avatar_stack(active_members|map(attribute="user")|list) }}
-        <span class="small text-body-secondary">{{ active_members|length }} {{ active_members|length|plural("osoba", "osoby", "osób") }}</span>
-      </div>
     </div>
-    <div class="d-flex flex-wrap align-items-start gap-2">
+    <div class="d-flex align-items-start gap-2">
       <a class="btn btn-primary" href="{{ url_for('tasks.create', flat_id=flat.id) }}">
         <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nowe zadanie
       </a>
-      <a class="btn btn-neutral" href="{{ url_for('flats.members', flat_id=flat.id) }}">
-        <i class="bi bi-people me-1" aria-hidden="true"></i>Członkowie
-      </a>
-      {%- if membership.is_admin %}
-      <a class="btn btn-neutral" href="{{ url_for('flats.invites', flat_id=flat.id) }}">
-        <i class="bi bi-link-45deg me-1" aria-hidden="true"></i>Zaproszenia
-      </a>
-      {%- endif %}
       <div class="dropdown">
         <button class="btn btn-neutral btn-icon" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Więcej opcji mieszkania">
           <i class="bi bi-three-dots" aria-hidden="true"></i>
         </button>
         <ul class="dropdown-menu dropdown-menu-end fm-dropdown">
+          <li>
+            <a class="dropdown-item" href="{{ url_for('flats.members', flat_id=flat.id) }}"><i class="bi bi-people" aria-hidden="true"></i>Członkowie</a>
+          </li>
+          {%- if membership.is_admin %}
+          <li>
+            <a class="dropdown-item" href="{{ url_for('flats.invites', flat_id=flat.id) }}"><i class="bi bi-link-45deg" aria-hidden="true"></i>Zaproszenia</a>
+          </li>
+          {%- endif %}
+          <li><hr class="dropdown-divider"></li>
           <li>
             <form method="post" action="{{ url_for('flats.leave', flat_id=flat.id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -59,7 +103,6 @@
             </form>
           </li>
           {%- if membership.is_admin %}
-          <li><hr class="dropdown-divider"></li>
           <li>
             <a class="dropdown-item text-danger" href="{{ url_for('flats.delete', flat_id=flat.id) }}"><i class="bi bi-trash3" aria-hidden="true"></i>Usuń mieszkanie</a>
           </li>
@@ -69,87 +112,97 @@
     </div>
   </header>
 
-  <div class="row g-3 mb-4">
+  <div class="row g-3 mb-3">
     <div class="col-4">{{ stat_link("mine", "bi-list-check", "Moje zadania", summary.mine) }}</div>
     <div class="col-4">{{ stat_link("pool", "bi-inboxes", "Do wzięcia", summary.pool, "fm-chip-violet") }}</div>
     <div class="col-4">{{ stat_link("overdue", "bi-exclamation-circle", "Zaległe", summary.overdue, "fm-chip-rose") }}</div>
   </div>
 
-  <div class="row g-4">
-    <div class="col-xl-8">
-      <section class="fm-card p-3 p-md-4" aria-labelledby="calendar-title">
-        {{ calendar_month(calendar, flat.id, list_filter) }}
-      </section>
-    </div>
-
-    <div class="col-xl-4">
-      <section class="fm-card p-3 p-md-4 fm-flat-tasks" id="zadania" aria-labelledby="tasks-title">
-        <details class="fm-collapsible" open>
-          <summary>
-            <h2 class="h5 fw-bold mb-0" id="tasks-title">Zadania</h2>
-            <span class="fm-badge">{{ tasks|length }}</span>
-            <i class="bi bi-chevron-down fm-collapsible-icon" aria-hidden="true"></i>
-          </summary>
-          <div class="mt-3">{{ task_filters(filter_options, list_filter, flat.id, month_key) }}</div>
-
-          {%- if tasks %}
-          <div class="fm-task-list mt-3">
-            {%- for task in tasks %}
-            {%- set view = {
-              "title": task.title,
-              "icon": task.task_type.icon,
-              "due": task.due_date|due_label(today),
-              "status": task_status(task, today),
-              "mode": task.assignment_mode.value if task.is_occurrence else "once",
-              "assignee": task.assignee,
-            } %}
-            {% call task_item(view, interactive=True) %}
-              {%- if not task.is_done %}
-                {%- if task.assignee_id is none %}
-                <form method="post" action="{{ url_for('tasks.claim', flat_id=flat.id, task_id=task.id) }}">
-                  {{ list_state() }}
-                  <button class="btn btn-soft btn-sm" type="submit"><i class="bi bi-hand-index-thumb" aria-hidden="true"></i>Biorę</button>
-                </form>
-                {%- elif task.assignee_id == current_user.id or membership.is_admin %}
-                <form method="post" action="{{ url_for('tasks.done', flat_id=flat.id, task_id=task.id) }}">
-                  {{ list_state() }}
-                  <button class="btn btn-soft btn-sm" type="submit"><i class="bi bi-check2" aria-hidden="true"></i>Wykonane</button>
-                </form>
-                {%- endif %}
-
-                {%- if task.is_occurrence %}
-                  {%- if membership.is_admin or task.parent.created_by_id == current_user.id %}
-                  <a class="btn btn-ghost btn-icon btn-sm" href="{{ url_for('tasks.edit', flat_id=flat.id, task_id=task.parent_task_id) }}" title="Edytuj serię" aria-label="Edytuj serię: {{ task.title }}">
-                    <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
-                  </a>
-                  {%- endif %}
-                {%- elif membership.is_admin or task.created_by_id == current_user.id %}
-                <a class="btn btn-ghost btn-icon btn-sm" href="{{ url_for('tasks.edit', flat_id=flat.id, task_id=task.id) }}" title="Edytuj" aria-label="Edytuj zadanie: {{ task.title }}">
-                  <i class="bi bi-pencil" aria-hidden="true"></i>
-                </a>
-                <form method="post" action="{{ url_for('tasks.delete', flat_id=flat.id, task_id=task.id) }}">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button class="btn btn-ghost btn-icon btn-sm text-danger" type="submit" title="Usuń" aria-label="Usuń zadanie: {{ task.title }}">
-                    <i class="bi bi-trash3" aria-hidden="true"></i>
-                  </button>
-                </form>
-                {%- endif %}
-              {%- endif %}
-            {% endcall %}
-            {%- endfor %}
+  <div class="fm-flat-panels">
+    {%- set members_meta %}
+      {%- if pending_requests %}{{ badge(pending_requests ~ " " ~ pending_requests|plural("prośba", "prośby", "próśb"), "bi-hourglass-split", "warning") }}{% endif %}
+      {{ avatar_stack(members|map(attribute="user")|list) }}
+    {%- endset %}
+    {% call panel(
+      "members", "Członkowie", "bi-people", anchor="czlonkowie", default_open=false,
+      count=members|length, subtitle="Administrator: " ~ admin_member.user.display_name if admin_member, meta=members_meta,
+    ) %}
+      {%- if pending_requests %}
+      <div class="alert alert-warning d-flex flex-wrap align-items-center gap-2 mb-3" role="status">
+        <i class="bi bi-hourglass-split" aria-hidden="true"></i>
+        <span class="me-auto">{{ pending_requests }} {{ pending_requests|plural("osoba czeka", "osoby czekają", "osób czeka") }} na przyjęcie do mieszkania.</span>
+        <a class="btn btn-sm btn-neutral" href="{{ url_for('flats.members', flat_id=flat.id) }}">Rozpatrz prośby</a>
+      </div>
+      {%- endif %}
+      <ul class="list-unstyled mb-0">
+        {%- for item in members %}
+        <li class="fm-member-row">
+          {{ avatar(item.user, "sm") }}
+          <div class="fm-member-info">
+            <div class="fm-member-name">
+              {{ item.user.display_name }}
+              {%- if item.user_id == current_user.id %} <span class="text-body-secondary fw-normal">(Ty)</span>{% endif %}
+            </div>
+            <div class="fm-member-email">{{ item.user.email }}</div>
           </div>
-          {%- else %}
-          <div class="mt-3">
-            {% call empty_state("bi-list-check", empty_title, empty_text) %}
-            {%- if list_filter == "all" %}
-            <a class="btn btn-primary" href="{{ url_for('tasks.create', flat_id=flat.id) }}">Dodaj zadanie</a>
-            {%- endif %}
-            {% endcall %}
-          </div>
+          {%- if item.is_admin %}
+          {{ badge("admin", "bi-star-fill", "primary") }}
           {%- endif %}
-        </details>
-      </section>
-    </div>
+        </li>
+        {%- endfor %}
+      </ul>
+      <div class="fm-panel-footer">
+        <a class="btn btn-neutral btn-sm" href="{{ url_for('flats.members', flat_id=flat.id) }}">
+          <i class="bi bi-people me-1" aria-hidden="true"></i>{{ "Zarządzaj członkami" if membership.is_admin else "Strona członków" }}
+        </a>
+        {%- if membership.is_admin %}
+        <a class="btn btn-neutral btn-sm" href="{{ url_for('flats.invites', flat_id=flat.id) }}">
+          <i class="bi bi-link-45deg me-1" aria-hidden="true"></i>Zaproszenia
+        </a>
+        {%- endif %}
+      </div>
+    {% endcall %}
+
+    {% call panel("calendar", "Kalendarz", "bi-calendar3", anchor="kalendarz", subtitle=calendar.month.label|capitalize) %}
+      {{ calendar_month(calendar, flat.id, list_filter, title=false, legend=true, anchor="kalendarz") }}
+    {% endcall %}
+
+    {#- Wybrany filtr (np. z kafelka licznika) zawsze pokazuje listę, nawet gdy panel był zwinięty. #}
+    {% call panel(
+      "tasks", "Zadania", "bi-list-check", anchor="zadania", force_open=list_filter != "all",
+      count=tasks|length, subtitle="Filtr: " ~ dict(filter_options)[list_filter],
+    ) %}
+      {{ task_filters(filter_options, list_filter, flat.id, month_key) }}
+
+      {%- if tasks %}
+      <div class="fm-flat-tasks mt-3">
+        {%- for status, group in task_groups %}
+        <div class="fm-task-group">
+          {{ task_group_title(status, group|length) }}
+          {%- for task in group %}
+          {%- set view = {
+            "title": task.title,
+            "icon": task.task_type.icon,
+            "due": task.due_date|due_label(today),
+            "status": status,
+            "mode": task.assignment_mode.value if task.is_occurrence else "once",
+            "assignee": task.assignee,
+          } %}
+          {% call task_item(view, interactive=True, show_status=False) %}{{ task_actions(task) }}{% endcall %}
+          {%- endfor %}
+        </div>
+        {%- endfor %}
+      </div>
+      {%- else %}
+      <div class="mt-3">
+        {% call empty_state("bi-list-check", empty_title, empty_text) %}
+        {%- if list_filter == "all" %}
+        <a class="btn btn-primary" href="{{ url_for('tasks.create', flat_id=flat.id) }}">Dodaj zadanie</a>
+        {%- endif %}
+        {% endcall %}
+      </div>
+      {%- endif %}
+    {% endcall %}
   </div>
 </div>
 {% endblock %}

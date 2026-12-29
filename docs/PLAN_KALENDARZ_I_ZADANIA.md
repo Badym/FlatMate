@@ -1,6 +1,6 @@
 # Plan: strona mieszkania z kalendarzem i zadaniami
 
-Rozwinięcie etapów 6–8 z [PLAN_IMPLEMENTACJI.md](PLAN_IMPLEMENTACJI.md). Kolejność: najpierw backend warstwa po warstwie (testy przed kodem), potem frontend. Schemat bazy już ma wszystkie potrzebne kolumny (`tasks.status`, `done_at`, `done_by_id`, `recurrence`, `assignment_mode`, `parent_task_id`, `occurrence_index`, tabela `rotation_members`), więc **plan nie wymaga migracji**.
+Rozwinięcie etapów 6–8 z [PLAN_IMPLEMENTACJI.md](PLAN_IMPLEMENTACJI.md). Kolejność: najpierw backend warstwa po warstwie (testy przed kodem), potem frontend. Schemat bazy już ma wszystkie potrzebne kolumny (`tasks.status`, `done_at`, `done_by_id`, `recurrence`, `assignment_mode`, `parent_task_id`, `occurrence_index`, tabela `rotation_members`), więc **plan nie wymaga migracji**. Po przeglądzie kodu doszła jedna: kolumna `tasks.assigned_manually` (osoba ustawiona ręcznie w wystąpieniu serii zostaje po edycji serii).
 
 **Stan (2026-12-04): fazy 1–5 zrobione.** Różnice względem planu:
 - filtr listy na stronie mieszkania i przekierowanie `/flats/<id>/tasks` weszły w fazie 4, a nie 3, żeby lista nie zniknęła ze strony przed powstaniem nowego miejsca;
@@ -67,7 +67,7 @@ Rozwinięcie etapów 6–8 z [PLAN_IMPLEMENTACJI.md](PLAN_IMPLEMENTACJI.md). Kol
 
 **Serwis** `RecurrenceService`:
 - `ensure_occurrences(flat_id, today, horizon_days=28)`: zapisuje brakujące wystąpienia do horyzontu; idempotentne; `IntegrityError` z równoległego żądania jest przechwytywany (unikalność `parent_task_id, occurrence_index`),
-- `create_series(...)`, `update_series(...)` (usuwa niewykonane wystąpienia z terminem od dziś i tworzy je od nowa, wykonane i zaległe zostają), `delete_series(...)` (usuwa szablon i niewykonane wystąpienia, wykonane zostają jako historia),
+- `create_series(...)`, `update_series(...)` (aktualizuje niewykonane wystąpienia z terminem od dziś i zachowuje terminy wzięte albo przypisane ręcznie; zmiana daty startu lub częstotliwości tworzy je od nowa; wykonane i zaległe zostają), `delete_series(...)` (usuwa szablon i niewykonane wystąpienia, wykonane zostają jako historia),
 - `MembershipService.release_member_tasks` w pełnej wersji (sekcja 3.2 planu): osoba znika z rotacji, pusta rotacja przechodzi w pulę, serie `fixed` tej osoby przechodzą w pulę, przyszłe wystąpienia zmienionych serii są przeliczane, pozostałe otwarte zadania wracają do puli.
 
 **Formularz** `TaskForm`: pola `recurrence` (jednorazowe / codziennie / co tydzień / co miesiąc), `assignment_mode` (stała osoba / rotacja / pula), `rotation_member_ids` (lista aktywnych członków). Walidacja: rotacja wymaga co najmniej jednej osoby; członek może utworzyć serię tylko dla siebie lub do puli, a rotację z innymi tylko admin (D-8); każde ID sprawdzane względem mieszkania.
@@ -101,14 +101,16 @@ Rozwinięcie etapów 6–8 z [PLAN_IMPLEMENTACJI.md](PLAN_IMPLEMENTACJI.md). Kol
 **Lista mieszkań** (`/flats`): zostają karty (zakładki) mieszkań; na karcie dochodzi liczba moich zadań na dziś i zaległych.
 
 **Strona mieszkania** (`pages/flats/detail.html`):
-- nagłówek: nazwa, „Nowe zadanie”, „Członkowie”, „Zaproszenia” (admin), menu z „Opuść” i „Usuń” (admin),
-- **kalendarz**: nawigacja ‹ miesiąc ›, „Dziś”, siatka 7 kolumn; w dniu kafelki zadań w kolorze osoby, planowane z przerywaną ramką, wykonane przekreślone, zaległe czerwone; na telefonie siatka zamienia się w listę dni (samym CSS),
-- **lista zadań**: element `<details>` (zwijanie bez JavaScriptu), filtry Wszystkie / Moje / Pula / Zaległe / Wykonane jako linki, przy zadaniu formularze POST „Biorę” i „Wykonane”, edycja i usuwanie dla autora lub admina.
+- nagłówek: nazwa, „Nowe zadanie” i menu ⋯ (Członkowie, Zaproszenia dla admina, Opuść, Usuń dla admina),
+- pod licznikami trzy zwijane panele (komponent `panel()`) na całą szerokość: **Członkowie** (domyślnie zwinięty; w nagłówku administrator, awatary i dla admina liczba próśb o dołączenie), **Kalendarz** (miesiąc w podpisie nagłówka) i **Zadania** (liczba i wybrany filtr). Wybór zapamiętuje `js/components/panel.js` w ciasteczku `fm_panels`, a `panel_open()` czyta je przy renderowaniu, więc po odświeżeniu nic nie mruga. Wybrany filtr zawsze otwiera panel zadań, a link z kotwicą (#zadania, #kalendarz) otwiera panel, do którego prowadzi,
+- **kalendarz**: legenda oznaczeń, nawigacja ‹ „Dziś” › z kotwicą #kalendarz (strona nie wraca na górę), siatka 7 kolumn; w dniu kafelki zadań w kolorze osoby, planowane z przerywaną ramką, wykonane przekreślone, zaległe czerwone; na telefonie siatka zamienia się w listę dni (samym CSS),
+- **lista zadań**: filtry Wszystkie / Moje / Pula / Zaległe / Wykonane jako linki, zadania w grupach według pilności (zaległe, dziś, do wzięcia, zaplanowane, wykonane na końcu), zadanie w jednym wierszu: formularz POST „Biorę” albo „Wykonane”, a edycja i usuwanie (autor lub admin) w menu ⋯; na telefonie przyciski schodzą pod tytuł.
 
 **Komponenty** (makra Jinja2, styl w `css/components/`, przykład w `/_ui/`):
-- `calendar_month()`: `components/calendar.html` + `calendar.css`,
-- `task_item()`: rozszerzony o prawdziwe zadania i przyciski akcji,
-- `filter_chips()`: przyciski filtrów.
+- `panel()`: `components/panel.html` + `panel.css` + `js/components/panel.js`, stan w `backend/controllers/panel_state.py`,
+- `calendar_month()`: `components/calendar_month.html` + `calendar.css`, opcje `title`, `legend`, `anchor`,
+- `task_item()` i `task_group_title()`: prawdziwe zadania, przyciski akcji, nagłówki grup,
+- `task_filters()`: przyciski filtrów.
 
 **Formularz zadania:** pola serii pokazywane tylko dla zadań cyklicznych przez mały moduł `js/components/task-form.js` (atrybuty `data-fm-*`); bez JavaScriptu formularz nadal działa.
 
