@@ -16,7 +16,7 @@ from wtforms.widgets import CheckboxInput, ListWidget
 
 from backend.core import clock
 from backend.core.constants import TASK_DESCRIPTION_MAX_LENGTH, TASK_TITLE_MAX_LENGTH
-from backend.forms.auth_forms import strip_whitespace
+from backend.forms.auth_forms import no_null_character, strip_whitespace
 
 # Wartość pola przypisania oznaczająca kolejkę rotacji zamiast jednej osoby.
 ROTATION_CHOICE = "rotation"
@@ -47,6 +47,7 @@ class TaskForm(FlaskForm):
         filters=[strip_whitespace],
         validators=[
             DataRequired(message="Podaj nazwę zadania."),
+            no_null_character,
             Length(max=TASK_TITLE_MAX_LENGTH, message="Nazwa może mieć najwyżej 100 znaków."),
         ],
     )
@@ -55,6 +56,7 @@ class TaskForm(FlaskForm):
         filters=[strip_whitespace],
         validators=[
             Optional(),
+            no_null_character,
             Length(
                 max=TASK_DESCRIPTION_MAX_LENGTH,
                 message="Opis może mieć najwyżej 1000 znaków.",

@@ -7,7 +7,7 @@ from wtforms import StringField, SubmitField
 from wtforms.validators import DataRequired, Length
 
 from backend.core.constants import FLAT_NAME_MAX_LENGTH
-from backend.forms.auth_forms import strip_whitespace
+from backend.forms.auth_forms import no_null_character, strip_whitespace
 
 
 class FlatForm(FlaskForm):
@@ -16,6 +16,7 @@ class FlatForm(FlaskForm):
         filters=[strip_whitespace],
         validators=[
             DataRequired(message="Podaj nazwę mieszkania."),
+            no_null_character,
             Length(max=FLAT_NAME_MAX_LENGTH, message="Nazwa może mieć najwyżej 80 znaków."),
         ],
     )

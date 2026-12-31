@@ -13,7 +13,7 @@ from backend.core.constants import (
     PASSWORD_MIN_LENGTH,
     USER_COLORS,
 )
-from backend.forms.auth_forms import strip_whitespace
+from backend.forms.auth_forms import no_null_character, strip_whitespace
 
 _REQUIRED = "To pole jest wymagane."
 AVATAR_MAX_BYTES = 2 * 1024 * 1024
@@ -25,6 +25,7 @@ class ProfileForm(FlaskForm):
         filters=[strip_whitespace],
         validators=[
             DataRequired(message=_REQUIRED),
+            no_null_character,
             Length(min=2, max=DISPLAY_NAME_MAX_LENGTH, message="Od 2 do 50 znaków."),
         ],
     )

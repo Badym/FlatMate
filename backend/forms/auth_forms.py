@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from flask_wtf import FlaskForm
-from wtforms import EmailField, PasswordField, StringField, SubmitField
-from wtforms.validators import DataRequired, Email, EqualTo, Length
+from wtforms import EmailField, Field, PasswordField, StringField, SubmitField
+from wtforms.validators import DataRequired, Email, EqualTo, Length, ValidationError
 
 from backend.core.constants import (
     DISPLAY_NAME_MAX_LENGTH,
@@ -19,6 +19,12 @@ _REQUIRED = "To pole jest wymagane."
 def strip_whitespace(value: str | None) -> str | None:
     """Spacje na brzegach (częste przy wklejaniu) nie powinny psuć walidacji adresu ani nazwy."""
     return value.strip() if isinstance(value, str) else value
+
+
+def no_null_character(_form: FlaskForm, field: Field) -> None:
+    """PostgreSQL nie przyjmuje znaku zerowego w tekście, więc bez tego zapis kończyłby się błędem 500."""
+    if "\x00" in (field.data or ""):
+        raise ValidationError("Usuń niedozwolony znak z tekstu.")
 
 
 class LoginForm(FlaskForm):
@@ -44,6 +50,7 @@ class RegisterForm(FlaskForm):
         filters=[strip_whitespace],
         validators=[
             DataRequired(message=_REQUIRED),
+            no_null_character,
             Length(min=2, max=DISPLAY_NAME_MAX_LENGTH, message="Od 2 do 50 znaków."),
         ],
     )
