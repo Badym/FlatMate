@@ -16,7 +16,7 @@ updates:
     schedule:
       interval: "weekly"
 
-  # Obrazy z compose.yaml: PostgreSQL i skaner Trivy.
+  # Obrazy z plików compose: PostgreSQL, Trivy i OWASP ZAP.
   - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:

@@ -128,7 +128,7 @@ FlatMate/
 │   ├── frontend/                *  struktura frontend/ (szablony, importy CSS/JS, paleta kolorów)
 │   └── scripts/                 *  skrypt kontroli szablonów
 ├── .github/                     *  workflows/ci.yml, dependabot.yml
-├── .zap/automation.yaml            plan skanu ZAP z logowaniem (etap 9)
+├── .zap/automation.yaml            plan skanu ZAP z logowaniem
 ├── Dockerfile                   *  etapy base (uv sync --locked) → test, osobny runtime
 ├── compose.yaml                 *  web + db (PostgreSQL 17), profil test: tests + db-test, profil scan: Trivy
 ├── compose.dev.yaml             *  nakładka dev: flask run --debug z kodem z dysku
@@ -350,6 +350,7 @@ Kalendarz robimy bez zewnętrznej biblioteki JS, żeby utrzymać prosty CSP. Sia
 | Zależności | przypięte wersje, pip-audit i skan uruchomionego kontenera (Trivy) w CI, Dependabot co tydzień | T-12 |
 | Baza | PostgreSQL w osobnym kontenerze z wolumenem; port wystawiony tylko na `127.0.0.1`; hasło bazy z `.env`; oba kontenery bez roota i bez uprawnień (`cap_drop: ALL`, `no-new-privileges`), z limitami pamięci, procesora i procesów; kontener aplikacji tylko do odczytu | T-04 |
 | Strony błędów | własne 400/403/404/413/429/500 bez stack trace'ów | T-11 |
+| Nietypowe dane | znak zerowy w tekście daje błąd formularza, a numer w adresie spoza zakresu bazy 404; wcześniej 500, znalezione skanem OWASP ZAP | T-11 |
 
 ---
 
@@ -407,9 +408,9 @@ Każdy job instaluje zależności przez `astral-sh/setup-uv` i `uv sync --locked
 | gitleaks | `gitleaks/gitleaks-action` | tak |
 | templates | `uv run --no-project python scripts/check_templates.py`: błąd przy `|safe`, `Markup(`, inline `<script>` bez `src`, atrybutach `on*=`, `style=` i adresach `javascript:` | tak |
 | container | po wszystkich powyższych: budowa obrazu `runtime` (bez publikacji), start przez `compose.yaml`, sprawdzenie ograniczeń i skan uruchomionego kontenera Trivy (`docker/scan.sh`); blokuje przy `HIGH`, `CRITICAL` i sekretach | tak |
-| zap (DAST) | po merge do `main`: `docker compose up` (migracje przy starcie), `flask seed-demo` z losowym hasłem konta demo generowanym w jobie, aplikacja w tle przez gunicorn; ZAP Automation Framework (`.zap/automation.yaml`): logowanie formularzem (`csrf_token` dodany do listy tokenów anty-CSRF w ZAP), spider, skan pasywny i baseline; raport HTML jako artefakt | nie (raport) |
+| dast | po zadaniu container: osobna kopia aplikacji z kontami demo (`compose.dast.yaml`) i OWASP ZAP z logowaniem (`.zap/automation.yaml`, `docker/dast.sh`). Szybki skan pasywny przy każdym pushu i pull requeście, pełny z atakami co tydzień i ręcznie (`.github/workflows/dast.yml`); raport HTML jako artefakt; blokuje przy `Medium`, `High`, odpowiedzi 5xx i niepełnym skanie | tak |
 
-Jeśli skan z logowaniem okaże się zbyt kosztowny w konfiguracji, zostaje sam baseline bez logowania. Wtedy w raporcie opisujemy ograniczenie: ZAP widzi tylko strony publiczne (logowanie i rejestrację).
+Wyniki skanu, wyjątki i ograniczenia: [RAPORT_DAST.md](RAPORT_DAST.md).
 
 `.github/dependabot.yml`: ekosystemy `uv`, `github-actions`, `docker` i `docker-compose`, co tydzień.
 

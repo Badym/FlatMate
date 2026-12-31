@@ -17,7 +17,7 @@ Projekt realizowany w ramach przedmiotu **Projektowanie, Bezpieczeństwo i Opera
 - **Frontend:** katalog `frontend/` – szablony Jinja2 podzielone na layouty, komponenty i strony, Bootstrap 5.3, Bootstrap Icons, własny motyw z trybem jasnym i ciemnym ([zasady](frontend/README.md))
 - **Baza danych:** PostgreSQL 17 w Dockerze, migracje Alembic (Flask-Migrate)
 - **Biblioteki:** Flask-SQLAlchemy, Flask-Login, Flask-WTF, Flask-Limiter, Pillow
-- **Narzędzia:** uv (zależności), Docker Compose, GitHub Actions (pytest, Bandit, pip-audit, gitleaks, Trivy)
+- **Narzędzia:** uv (zależności), Docker Compose, GitHub Actions (pytest, Bandit, pip-audit, gitleaks, Trivy, OWASP ZAP)
 
 ## Krótki opis
 
@@ -135,7 +135,7 @@ docker compose --profile test run --rm --build tests pytest -m security -v
 | --- | --- | --- | --- |
 | Jednostkowe | `unit` | 342 | pojedyncze funkcje: rejestracja, logowanie, profil i awatar, mieszkania i zaproszenia, zadania i filtry, „Biorę” i „Wykonane”, terminy i rotacja serii, kalendarz, zwijane panele i grupy listy zadań, modele, repozytoria, konfiguracja |
 | Integracyjne | `integration` | 8 | scenariusze użytkownika w `tests/integration/`: konto i profil, zmiana hasła, dołączenie przez zaproszenie, zadanie od dodania do usunięcia, przekazanie mieszkania, „Biorę” i „Wykonane”, rotacja serii, kalendarz strony mieszkania |
-| Bezpieczeństwa | `security` | 156 | cudze mieszkania i zadania, wyścigi przy „Biorę” i „Wykonane”, rotacja tylko przez admina, zakres miesiąca w kalendarzu, prośby o dołączenie tylko dla admina, podrobione ciasteczko paneli, za krótkie hasło, blokada konta i limity prób, sesje, CSRF, XSS, nagłówki, przekierowania, złośliwe pliki |
+| Bezpieczeństwa | `security` | 170 | cudze mieszkania i zadania, wyścigi przy „Biorę” i „Wykonane”, rotacja tylko przez admina, zakres miesiąca w kalendarzu, prośby o dołączenie tylko dla admina, podrobione ciasteczko paneli, za krótkie hasło, blokada konta i limity prób, sesje, CSRF, XSS, nagłówki, przekierowania, złośliwe pliki, znak zerowy w tekście i za duże numery w adresie |
 | Endpoint | `endpoint` | 4 | `/health` zwraca 200 i `{"status": "ok"}`, `/ready` sprawdza bazę |
 
 Wynik zawiera pokrycie kodu (wymagane minimum 80%). Te same testy uruchamia automatycznie CI (niżej).
@@ -144,7 +144,7 @@ Wynik zawiera pokrycie kodu (wymagane minimum 80%). Te same testy uruchamia auto
 
 Narzędzie: **GitHub Actions**. Konfiguracja: [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
-Pipeline uruchamia się sam po każdym pushu na dowolną gałąź i przy każdym pull requeście. Każde zadanie działa na świeżej maszynie Ubuntu od GitHuba i samo pobiera kod z repozytorium. Zadania wykonują się równolegle, a ostatnie (kontener) rusza dopiero, gdy wszystkie pozostałe się powiodą:
+Pipeline uruchamia się sam po każdym pushu na dowolną gałąź i przy każdym pull requeście. Każde zadanie działa na świeżej maszynie Ubuntu od GitHuba i samo pobiera kod z repozytorium. Zadania wykonują się równolegle. Dwa ostatnie czekają na wcześniejsze: kontener rusza, gdy wszystkie pozostałe się powiodą, a DAST po kontenerze:
 
 | Zadanie | Co robi |
 | --- | --- |
@@ -155,6 +155,7 @@ Pipeline uruchamia się sam po każdym pushu na dowolną gałąź i przy każdym
 | gitleaks (sekrety) | hasła i klucze w historii repozytorium |
 | Kontrola szablonów (CSP/XSS) | niebezpieczne konstrukcje w szablonach |
 | Kontener (budowa i skan Trivy) | budowa obrazu, uruchomienie kontenera z bazą, sprawdzenie ograniczeń i skan uruchomionego kontenera |
+| DAST (OWASP ZAP) | szybki skan działającej aplikacji po zalogowaniu; pełny skan z atakami działa osobno, co tydzień |
 
 Wynik widać przy commicie i w pull requeście: zielony ptaszek, gdy wszystkie zadania przeszły, albo czerwony krzyżyk z nazwą zadania, które się nie powiodło. Logi są w zakładce Actions. Pull request z czerwonym wynikiem nie jest scalany.
 
@@ -256,3 +257,44 @@ Jeśli skan znajdzie podatności, najpierw zbuduj obraz od nowa z aktualnymi pop
 docker compose build --pull --no-cache web
 docker compose up -d
 ```
+
+## Testy dynamiczne (DAST)
+
+Bandit czyta kod, a Trivy sprawdza kontener. [OWASP ZAP](https://www.zaproxy.org) 2.17.1 testuje **działającą** aplikację od zewnątrz, tak jak atakujący: loguje się na konto demo, przechodzi strony, wysyła formularze i ocenia odpowiedzi. Opis prostym językiem, krok po kroku: [`docs/DAST_JAK_TO_DZIALA.md`](docs/DAST_JAK_TO_DZIALA.md).
+
+| Tryb | Kiedy | Co robi |
+| --- | --- | --- |
+| Szybki | przy każdym pushu i pull requeście, zadanie „DAST (OWASP ZAP)” | przechodzi strony publiczne i strony po zalogowaniu, sprawdza nagłówki, ciasteczka i treść odpowiedzi; bez ataków |
+| Pełny | w każdy poniedziałek w nocy (gałąź `main`) i ręcznie: Actions → DAST (OWASP ZAP) → Run workflow | dodatkowo prawdziwe ataki: XSS (także w przeglądarce), SQL injection, wstrzykiwanie poleceń i szablonów, dostęp do plików serwera |
+
+Pipeline zatrzymują:
+
+- znalezisko o ryzyku Medium albo High,
+- odpowiedź 5xx, bo oznacza dane, których aplikacja nie umie obsłużyć,
+- skan niepełny: nieudane logowanie albo reguła ucięta limitem czasu. Taki skan wyglądałby na czysty.
+
+Raport HTML i JSON jest w artefakcie `zap-report`.
+
+### Uruchomienie skanu lokalnie
+
+Potrzebny jest Docker i plik `.env` (tworzy go `start.ps1`). Skan działa na osobnej kopii aplikacji z bazą w pamięci ([`compose.dast.yaml`](compose.dast.yaml)), więc nie zmienia Twoich danych:
+
+```powershell
+docker compose -f compose.dast.yaml run --rm --build zap
+```
+
+Pełny skan z atakami:
+
+```powershell
+docker compose -f compose.dast.yaml run --rm --build zap pelny
+```
+
+Po skanie usuń kopię:
+
+```powershell
+docker compose -f compose.dast.yaml down -v
+```
+
+Raport: `.scan/zap/zap-report.html`. Plan skanu z wyjątkami i ich uzasadnieniem jest w [`.zap/automation.yaml`](.zap/automation.yaml), a wyniki i decyzje w [`docs/RAPORT_DAST.md`](docs/RAPORT_DAST.md).
+
+Skanować wolno tylko własną aplikację: pełny tryb wysyła prawdziwe ataki.
