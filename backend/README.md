@@ -9,6 +9,7 @@ backend/
 ├── __init__.py       create_app(): konfiguracja, rozszerzenia, nagłówki, kontrolery
 ├── core/
 │   ├── config.py     konfiguracje środowisk (development, testing, production) z .env
+│   ├── converters.py numery w adresach URL ograniczone do zakresu bazy
 │   ├── extensions.py instancje rozszerzeń: db, migrate, csrf, limiter, login_manager
 │   └── constants.py  stałe domenowe (długości pól, paleta kolorów użytkowników)
 ├── controllers/      C – endpointy HTTP (blueprinty), *_controller.py

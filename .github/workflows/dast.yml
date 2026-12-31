@@ -1,0 +1,57 @@
+name: DAST (OWASP ZAP)
+
+on:
+  # Szybki skan przy każdym pushu i pull requeście, wywoływany z ci.yml.
+  workflow_call:
+    inputs:
+      tryb:
+        type: string
+        default: szybki
+  # Ręcznie z zakładki Actions, na wybranej gałęzi.
+  workflow_dispatch:
+    inputs:
+      tryb:
+        description: "Tryb skanu"
+        type: choice
+        options: [pelny, szybki]
+        default: pelny
+  # Pełny skan w każdy poniedziałek w nocy.
+  schedule:
+    - cron: "23 2 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  zap:
+    name: Skan działającej aplikacji
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      # Harmonogram nie podaje trybu, więc uruchamia pełny skan.
+      TRYB: ${{ inputs.tryb || 'pelny' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Losowe sekrety tylko na ten przebieg
+        run: |
+          {
+            echo "SECRET_KEY=$(openssl rand -hex 32)"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "DEMO_PASSWORD=$(openssl rand -hex 16)"
+          } > .env
+          # ZAP działa jako inny użytkownik niż runner, a zapisuje tu raport.
+          mkdir -p .scan/zap
+          chmod 777 .scan/zap
+      - name: Skan kopii aplikacji z kontami demo
+        run: docker compose -f compose.dast.yaml run --rm --build zap "$TRYB"
+      - name: Zapisz raport ZAP
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-report
+          path: .scan/zap/zap-report.*
+          if-no-files-found: warn
+          include-hidden-files: true
+      - name: Logi kontenerów
+        if: failure()
+        run: docker compose -f compose.dast.yaml logs --no-color

@@ -6,6 +6,8 @@ from flask import Flask, render_template
 from flask_wtf.csrf import CSRFError
 from werkzeug.exceptions import HTTPException
 
+from backend.core.extensions import db
+
 ERROR_PAGES: dict[int, tuple[str, str, str]] = {
     400: ("bi-exclamation-octagon", "Nieprawidłowe żądanie", "Serwer nie mógł przetworzyć tego żądania."),
     403: ("bi-shield-lock", "Brak uprawnień", "Ta akcja wymaga innej roli w mieszkaniu."),
@@ -37,4 +39,7 @@ def register_error_handlers(app: Flask) -> None:
         # Nieobsłużone wyjątki Flask zamienia na InternalServerError (500), a
         # przekierowania routingu (308) obsługuje sam, zanim trafią tutaj.
         code = error.code or 500
+        if code >= 500:
+            # Po błędzie zapisu sesja bazy jest zablokowana, a strona błędu czyta z niej zalogowaną osobę.
+            db.session.rollback()
         return _render_error(code, ERROR_PAGES.get(code, ERROR_PAGES[500]))

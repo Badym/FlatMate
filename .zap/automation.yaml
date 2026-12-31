@@ -1,0 +1,201 @@
+# Plan skanu DAST (OWASP ZAP Automation Framework). Uruchamia go docker/dast.sh, opis w README.md.
+# O wyniku decyduje dast.sh na podstawie raportu: job exitStatus pomija alerty ze skryptu odpowiedzi 5xx.
+# Szybki tryb pomija jobs między znacznikami „tylko pełny skan”.
+env:
+  contexts:
+    # Strony widoczne bez konta. Tylko skan pasywny: ataki na logowanie i rejestrację
+    # zatrzymałyby się na limicie prób i zablokowały konto demo.
+    - name: publiczny
+      urls: ["${ZAP_TARGET}/"]
+      includePaths: ["${ZAP_TARGET}/.*"]
+      excludePaths: ["${ZAP_TARGET}/_ui/.*", "${ZAP_TARGET}/static/vendor/.*"]
+    # Aplikacja po zalogowaniu na konto demo (admin mieszkania).
+    - name: zalogowany
+      urls: ["${ZAP_TARGET}/flats"]
+      includePaths: ["${ZAP_TARGET}/.*"]
+      excludePaths:
+        - "${ZAP_TARGET}/_ui/.*"
+        - "${ZAP_TARGET}/static/.*"
+        # Te akcje zakończyłyby sesję albo skasowały dane w trakcie skanu.
+        - "${ZAP_TARGET}/(login|logout|register).*"
+        - "${ZAP_TARGET}/profile/password"
+        - "${ZAP_TARGET}/flats/[0-9]+/(leave|delete)"
+        - "${ZAP_TARGET}/flats/[0-9]+/members/[0-9]+/.*"
+      authentication: &logowanie
+        method: form
+        parameters:
+          loginPageUrl: "${ZAP_TARGET}/login"
+          loginRequestUrl: "${ZAP_TARGET}/login"
+          loginRequestBody: "csrf_token=ZAP_CSRF&email={%username%}&password={%password%}"
+        verification:
+          method: response
+          # Aplikacja odsyła niezalogowaną osobę na stronę logowania.
+          loggedOutRegex: "Location: /login"
+      sessionManagement: &sesja
+        method: cookie
+      users:
+        - name: demo
+          credentials: &konto
+            username: "${ZAP_USER}"
+            password: "${ZAP_PASSWORD}"
+    # Strony z danymi od użytkownika, sprawdzane w prawdziwej przeglądarce. Lista jest krótka,
+    # bo każda próba to osobne otwarcie strony.
+    - name: przegladarka
+      urls: ["${ZAP_TARGET}/flats/1"]
+      includePaths:
+        - "${ZAP_TARGET}/flats/1(\\?.*)?"
+        - "${ZAP_TARGET}/flats/1/members"
+        - "${ZAP_TARGET}/flats/1/tasks/new"
+        - "${ZAP_TARGET}/flats/new"
+        - "${ZAP_TARGET}/profile"
+      authentication: *logowanie
+      sessionManagement: *sesja
+      users:
+        - name: demo-przegladarka
+          credentials: *konto
+  parameters:
+    failOnError: true
+    progressToStdout: true
+
+jobs:
+  - type: passiveScan-config
+    parameters:
+      scanOnlyInScope: true
+      maxAlertsPerRule: 10
+  - type: alertFilter
+    alertFilters:
+      # Błąd 5xx nie zawsze widać w regułach ZAP, więc sam w sobie zatrzymuje pipeline.
+      - ruleId: "100000-2"
+        ruleName: "Odpowiedź 5xx"
+        newRisk: "High"
+      # Odpowiedzi 4xx to poprawna reakcja na złe dane.
+      - ruleId: "100000-1"
+        ruleName: "Odpowiedź 4xx"
+        newRisk: "False Positive"
+      # Reguła porównuje treść stron, a te zmieniają się w trakcie skanu (zadania są brane i kończone),
+      # więc alarmy są losowe. W logu bazy 2026-12-30 żaden zgłoszony atak nie docierał do SQL.
+      # Zostają w raporcie do ręcznego sprawdzenia, a CI zatrzymują odpowiedź 5xx (błąd zapytania)
+      # i Bandit (B608: SQL sklejany z tekstu).
+      - ruleId: 40018
+        ruleName: "SQL Injection (porównanie treści stron)"
+        newRisk: "Low"
+      # Wariant 6-5 zgaduje, że ostatni człon adresu (np. „new”) to plik na serwerze. Adresy FlatMate
+      # to trasy, a nazwa mieszkania jest tylko tekstem w bazie. Pozostałe warianty reguły 6 blokują.
+      - ruleId: "6-5"
+        ruleName: "Path Traversal (zgadywanie nazwy pliku z adresu)"
+        newRisk: "Low"
+  - type: script
+    parameters:
+      action: add
+      type: httpsender
+      engine: "ECMAScript : Graal.js"
+      name: odpowiedzi-5xx
+      source: /home/zap/.ZAP_D/scripts/scripts/httpsender/AlertOnHttpResponseCodeErrors.js
+  - type: script
+    parameters:
+      action: enable
+      name: odpowiedzi-5xx
+  - type: spider
+    name: spider-publiczny
+    parameters:
+      context: publiczny
+      maxDuration: 1
+  - type: spider
+    name: spider-zalogowany
+    parameters:
+      context: zalogowany
+      user: demo
+      maxDuration: 2
+      # Jeden wątek: równoległe logowania wymieniałyby sesję i unieważniały tokeny CSRF.
+      threadCount: 1
+    tests:
+      # Bez tego skan z nieudanym logowaniem wyglądałby na czysty.
+      - name: logowanie na konto demo
+        type: stats
+        statistic: stats.auth.success
+        site: "${ZAP_TARGET}"
+        operator: ">="
+        value: 1
+        onFail: error
+      # Bez logowania spider znajduje 17 adresów, po zalogowaniu ponad 200.
+      - name: strony dostępne tylko po zalogowaniu
+        type: stats
+        statistic: automation.spider.urls.added
+        operator: ">="
+        value: 100
+        onFail: error
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  # >>> tylko pełny skan
+  # Za krótki limit ucina reguły bez alertu i skan wygląda na czysty, dlatego dast.sh kończy się
+  # błędem, gdy ZAP nie zdąży dokończyć którejś reguły.
+  # XSS idzie pierwszy: każda próba otwiera stronę mieszkania, a ta rośnie, bo skaner dodaje zadania.
+  - type: activeScan
+    name: xss-trwaly
+    parameters:
+      context: zalogowany
+      user: demo
+      maxScanDurationInMins: 20
+      maxRuleDurationInMins: 15
+      threadPerHost: 4
+    policyDefinition:
+      defaultThreshold: "off"
+      rules:
+        - {id: 40016, name: "Trwały XSS: przygotowanie", threshold: medium}
+        - {id: 40017, name: "Trwały XSS: przegląd stron", threshold: medium}
+        - {id: 40014, name: "Trwały XSS", threshold: medium}
+  - type: activeScan
+    name: xss-w-przegladarce
+    parameters:
+      context: przegladarka
+      user: demo-przegladarka
+      # Lokalnie ok. 15 minut.
+      maxScanDurationInMins: 45
+      maxRuleDurationInMins: 45
+      threadPerHost: 4
+    policyDefinition:
+      defaultThreshold: "off"
+      rules:
+        - {id: 40026, name: "XSS w przeglądarce", threshold: medium}
+  - type: activeScan
+    name: pozostale-ataki
+    parameters:
+      context: zalogowany
+      user: demo
+      maxScanDurationInMins: 60
+      maxRuleDurationInMins: 15
+      threadPerHost: 4
+    policyDefinition:
+      defaultStrength: medium
+      defaultThreshold: medium
+      rules:
+        # Sprawdzone w dwóch krokach wyżej.
+        - {id: 40014, name: "Trwały XSS", threshold: "off"}
+        - {id: 40016, name: "Trwały XSS: przygotowanie", threshold: "off"}
+        - {id: 40017, name: "Trwały XSS: przegląd stron", threshold: "off"}
+        - {id: 40026, name: "XSS w przeglądarce", threshold: "off"}
+        # Skan celowo działa po http; HTTPS wymusza konfiguracja produkcyjna.
+        - {id: 10106, name: "HTTP Only Site", threshold: "off"}
+        # Tylko porównuje odpowiedzi dla różnych przeglądarek, nie szuka podatności.
+        - {id: 10104, name: "User Agent Fuzzer", threshold: "off"}
+        # Bazy, których FlatMate nie używa (ma PostgreSQL).
+        - {id: 40019, name: "SQL Injection: MySQL", threshold: "off"}
+        - {id: 40020, name: "SQL Injection: Hypersonic", threshold: "off"}
+        - {id: 40021, name: "SQL Injection: Oracle", threshold: "off"}
+        - {id: 40027, name: "SQL Injection: MsSQL", threshold: "off"}
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  # <<< tylko pełny skan
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk
+      reportFile: zap-report.html
+      reportTitle: "FlatMate: skan DAST (OWASP ZAP)"
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: zap-report.json
